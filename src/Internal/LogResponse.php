@@ -12,55 +12,40 @@ use TinyBlocks\Time\Elapsed;
 final readonly class LogResponse
 {
     private function __construct(
-        private string $uri,
-        private array $body,
-        private string $method,
+        private LoggedBody $body,
+        private RequestTarget $target,
         private Elapsed $elapsed,
         private int $statusCode
     ) {
     }
 
     public static function from(
+        RequestTarget $target,
         Elapsed $elapsed,
-        LogRequest $request,
         ResponseInterface $response,
         BodyLimit $bodyLimit
     ): LogResponse {
-        $context = $request->toContext();
-        $decodedBody = json_decode($response->getBody()->__toString(), true);
-
         return new LogResponse(
-            uri: $context['uri'],
-            body: $bodyLimit->contextOf(body: is_array($decodedBody) ? $decodedBody : null),
-            method: $context['method'],
+            body: LoggedBody::ofResponse(response: $response, bodyLimit: $bodyLimit),
+            target: $target,
             elapsed: $elapsed,
             statusCode: $response->getStatusCode()
         );
     }
 
-    public function isError(): bool
-    {
-        return Code::isErrorCode(code: $this->statusCode);
-    }
-
     public function writeTo(LoggerInterface $logger): void
     {
-        match (true) {
-            !$this->isError()                                      => $logger->info('response', $this->toContext()),
-            $this->statusCode < Code::INTERNAL_SERVER_ERROR->value => $logger->warning('response', $this->toContext()),
-            default                                                => $logger->error('response', $this->toContext())
-        };
-    }
-
-    private function toContext(): array
-    {
         $context = [
-            'method'      => $this->method,
-            'uri'         => $this->uri,
+            ...$this->target->toContext(),
             'status_code' => $this->statusCode,
-            'duration_ms' => $this->elapsed->toMilliseconds()
+            'duration_ms' => $this->elapsed->toMilliseconds(),
+            ...$this->body->toContext()
         ];
 
-        return [...$context, ...$this->body];
+        match (true) {
+            !Code::isErrorCode(code: $this->statusCode)            => $logger->info('response', $context),
+            $this->statusCode < Code::INTERNAL_SERVER_ERROR->value => $logger->warning('response', $context),
+            default                                                => $logger->error('response', $context)
+        };
     }
 }

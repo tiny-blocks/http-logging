@@ -1216,7 +1216,7 @@ final class LogMiddlewareTest extends TestCase
                     'message' => 'request',
                     'context' => [
                         'method'           => 'POST',
-                        'uri'              => '/v1/outbox/dispatches?batch=10',
+                        'uri'              => '/v1/outbox/dispatches',
                         'query_parameters' => ['batch' => '10'],
                         'body'             => ['cycle' => 'weekly']
                     ]
@@ -1225,11 +1225,12 @@ final class LogMiddlewareTest extends TestCase
                     'level'   => $level,
                     'message' => 'response',
                     'context' => [
-                        'method'      => 'POST',
-                        'uri'         => '/v1/outbox/dispatches?batch=10',
-                        'status_code' => $statusCode,
-                        'duration_ms' => 2.0,
-                        'body'        => ['reason' => 'dispatch failed']
+                        'method'           => 'POST',
+                        'uri'              => '/v1/outbox/dispatches',
+                        'query_parameters' => ['batch' => '10'],
+                        'status_code'      => $statusCode,
+                        'duration_ms'      => 2.0,
+                        'body'             => ['reason' => 'dispatch failed']
                     ]
                 ]
             ],
@@ -1426,6 +1427,54 @@ final class LogMiddlewareTest extends TestCase
                 'body'    => ['text' => '"q"rstuvwxyz'],
                 'excerpt' => ['text' => '"q…'],
                 'bytes'   => 25
+            ],
+            'Escape sequence left out whole'                => [
+                'limit'   => 20,
+                'body'    => ['text' => "ab\x1Fcdefgh"],
+                'excerpt' => ['text' => 'ab…'],
+                'bytes'   => 25
+            ],
+            'Escape sequence kept whole'                    => [
+                'limit'   => 22,
+                'body'    => ['text' => "ab\x1Fcdefgh"],
+                'excerpt' => ['text' => "ab\x1F…"],
+                'bytes'   => 25
+            ],
+            'Backslash before a letter kept whole'          => [
+                'limit'   => 18,
+                'body'    => ['text' => '\\u12345678'],
+                'excerpt' => ['text' => '\\u1…'],
+                'bytes'   => 22
+            ],
+            'Second backslash left out whole'               => [
+                'limit'   => 17,
+                'body'    => ['text' => '\\\\abcdef'],
+                'excerpt' => ['text' => '\\…'],
+                'bytes'   => 21
+            ],
+            'Character cut by an escape left out whole'     => [
+                'limit'   => 18,
+                'body'    => ['text' => '"aébcdef'],
+                'excerpt' => ['text' => '"a…'],
+                'bytes'   => 21
+            ],
+            'Long run of backslashes cut at an odd one'     => [
+                'limit'   => 60017,
+                'body'    => ['text' => str_repeat('\\', 40000)],
+                'excerpt' => ['text' => implode('', [str_repeat('\\', 30001), '…'])],
+                'bytes'   => 80011
+            ],
+            'Short field before a long one, far inside'     => [
+                'limit'   => 40,
+                'body'    => ['a' => ['b' => ['id' => 7, 'text' => str_repeat('x', 60)]]],
+                'excerpt' => ['a' => ['b' => ['id' => 7, 'text' => 'xxxxxxx…']]],
+                'bytes'   => 90
+            ],
+            'Sibling after a cut field left out'            => [
+                'limit'   => 26,
+                'body'    => ['a' => ['long' => 'abcdefghij', 'b' => 1], 'c' => 2],
+                'excerpt' => ['a' => ['long' => 'abcdef…']],
+                'bytes'   => 39
             ]
         ];
     }

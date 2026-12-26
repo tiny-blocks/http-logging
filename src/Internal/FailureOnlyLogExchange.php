@@ -7,6 +7,7 @@ namespace TinyBlocks\Http\Logging\Internal;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
+use TinyBlocks\Http\Code;
 use TinyBlocks\Time\MonotonicClock;
 use TinyBlocks\Time\Stopwatch;
 
@@ -34,22 +35,20 @@ final readonly class FailureOnlyLogExchange
         );
     }
 
-    public function complete(ResponseInterface $response): ResponseInterface
+    public function complete(ResponseInterface $response): void
     {
-        $responseLog = LogResponse::from(
-            elapsed: $this->stopwatch->elapsed(),
-            request: $this->request,
-            response: $response,
-            bodyLimit: $this->bodyLimit
-        );
-
-        if (!$responseLog->isError()) {
-            return $response;
+        if (!Code::isErrorCode(code: $response->getStatusCode())) {
+            return;
         }
 
+        $elapsed = $this->stopwatch->elapsed();
         $this->request->writeTo(logger: $this->logger);
-        $responseLog->writeTo(logger: $this->logger);
 
-        return $response;
+        LogResponse::from(
+            target: $this->request->target(),
+            elapsed: $elapsed,
+            response: $response,
+            bodyLimit: $this->bodyLimit
+        )->writeTo(logger: $this->logger);
     }
 }
