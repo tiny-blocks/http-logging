@@ -88,6 +88,9 @@ final class LogMiddlewareBuilder
      * and the fields past the limit are left out. Without this call the limit is 2048 bytes. A limit of zero logs
      * the size of every body and none of its content.</p>
      *
+     * <p>A raw body longer than 262144 bytes, or than this limit when that is larger, is not read. The entry then has
+     * <code>body_omitted</code> in place of the body.</p>
+     *
      * @param int $bytes The largest body, in bytes of its JSON encoding, that is logged whole.
      * @return LogMiddlewareBuilder The builder instance for fluent configuration.
      */

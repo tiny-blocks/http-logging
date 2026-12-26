@@ -5,35 +5,39 @@ parameters:
         - tests
     tmpDir: reports/phpstan
     ignoreErrors:
-        # PHPDoc is prohibited inside src/Internal/; iterable value types on the request
-        # log payload (body and query parameters) cannot be expressed there.
+        # PHPDoc is prohibited inside src/Internal/; the bodies, the query parameters and the log
+        # context are arbitrary values, so their iterable value types cannot be expressed there.
         - identifier: missingType.iterableValue
-          path: src/Internal/LogRequest.php
-        # PHPDoc is prohibited inside src/Internal/; iterable value types on the response
-        # log payload (decoded body) cannot be expressed there.
-        - identifier: missingType.iterableValue
-          path: src/Internal/LogResponse.php
+          paths:
+              - src/Internal/BodyLimit.php
+              - src/Internal/CapturedContent.php
+              - src/Internal/EncodableFields.php
+              - src/Internal/Excerpt.php
+              - src/Internal/LoggedBody.php
+              - src/Internal/Notation.php
+              - src/Internal/Omission.php
+              - src/Internal/ParsedBody.php
+              - src/Internal/Remnant.php
+              - src/Internal/RequestTarget.php
         # PHPDoc is prohibited inside src/Internal/; the path lookup keyed by path cannot
         # carry its value type there.
         - identifier: missingType.iterableValue
           path: src/Internal/Paths.php
-        # PHPDoc is prohibited inside src/Internal/; the decoded body and the excerpt cut
-        # from it are arbitrary JSON values, so their iterable value types cannot be expressed.
-        - identifier: missingType.iterableValue
-          path: src/Internal/BodyLimit.php
-        # The request context returned by LogRequest::toContext() is typed as `array`, so
-        # PHPStan cannot infer the shape consumed by the LogResponse factory.
+        # json_encode() returns a string for every value under JSON_PARTIAL_OUTPUT_ON_ERROR, which
+        # the signature PHPStan knows does not tell.
         - identifier: argument.type
-          path: src/Internal/LogResponse.php
+          path: src/Internal/EncodedJson.php
         # PHPDoc is prohibited inside tests/; the captured context arrays cannot carry a
         # value type, so PHPStan flags offset access on the assertions.
         - identifier: offsetAccess.nonOffsetAccessible
-          path: tests/Unit/LogMiddlewareTest.php
+          path: tests/*
         # PHPDoc is prohibited inside tests/; the captured log entries and the data sets
         # cannot carry a value type.
         - identifier: missingType.iterableValue
+          path: tests/*
+        # popen() returns false only when the command cannot be started, and then the test fails.
+        - identifier: argument.type
           paths:
-              - tests/Unit/CapturingLogger.php
-              - tests/Unit/LogMiddlewareTest.php
-              - tests/Unit/RedactingLogger.php
+              - tests/Integration/Drivers/HttpFactoriesTest.php
+              - tests/Integration/Drivers/Slim/SlimTest.php
     reportUnmatchedIgnoredErrors: true

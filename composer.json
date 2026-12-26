@@ -35,9 +35,12 @@
         "ergebnis/composer-normalize": "^2.54",
         "guzzlehttp/psr7": "^3.2",
         "infection/infection": "^0.35",
+        "nyholm/psr7": "^1.8",
         "phpstan/phpstan": "^2.3",
         "phpunit/phpunit": "^13.4",
         "slevomat/coding-standard": "^8.31",
+        "slim/http": "^1.4",
+        "slim/psr7": "^1.8",
         "squizlabs/php_codesniffer": "^4.0"
     },
     "minimum-stability": "stable",

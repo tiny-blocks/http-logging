@@ -37,15 +37,13 @@ final readonly class LogExchange
         );
     }
 
-    public function complete(ResponseInterface $response): ResponseInterface
+    public function complete(ResponseInterface $response): void
     {
         LogResponse::from(
+            target: $this->request->target(),
             elapsed: $this->stopwatch->elapsed(),
-            request: $this->request,
             response: $response,
             bodyLimit: $this->bodyLimit
         )->writeTo(logger: $this->logger);
-
-        return $response;
     }
 }

@@ -11,20 +11,28 @@
     + [Ignoring paths](#ignoring-paths)
     + [Logging paths only on failure](#logging-paths-only-on-failure)
     + [Limiting logged bodies](#limiting-logged-bodies)
+    + [Bodies that are not captured](#bodies-that-are-not-captured)
+    + [Masking sensitive fields](#masking-sensitive-fields)
 * [License](#license)
 * [Contributing](#contributing)
 
 ## Overview
 
-Provides a PSR-15 middleware that records every inbound HTTP exchange. Before invoking the next handler, the
-middleware logs the request method, URI, query parameters, and parsed body. After the handler runs, it logs the
-response status code, decoded JSON body when present, and the elapsed duration in milliseconds. Responses in the
-5xx range are logged at `error` level, responses in the 4xx range at `warning` level, and every other response at
-`info` level, so a client mistake (a wrong password, a failed validation, an unknown resource) does not reach the
-alerts that watch the `error` level. Chosen paths can be left out of the log entirely, or logged only when their
-response is an error, so health checks and routes called on a schedule do not bury the entries that matter. A body
-longer than 2048 bytes is logged as an excerpt that fits within that limit, so a single entry stays well under the
-line length a log driver accepts.
+Provides a PSR-15 middleware that records every inbound HTTP exchange. Before invoking the next handler, the middleware
+logs the request method, URI, query parameters, and body. After the handler runs, it logs the same method, URI, and
+query parameters with the response status code, the JSON body when present, and the elapsed duration in milliseconds.
+Responses in the 5xx range are logged at `error` level, responses in the 4xx range at `warning` level, and every other
+response at `info` level, so a client mistake (a wrong password, a failed validation, an unknown resource) does not
+reach the alerts that watch the `error` level. Chosen paths can be left out of the log entirely, or logged only when
+their response is an error, so health checks and routes called on a schedule do not bury the entries that matter. A body
+longer than 2048 bytes is logged as an excerpt that fits within that limit, so a single entry stays well under the line
+length a log driver accepts.
+
+The middleware only observes the exchange. It never changes a message, never consumes a body that can be read only
+once, and leaves every other body at the position it had. A failure of the logging itself, such as a logger that cannot
+write, loses at most the entries of that exchange, with no error raised, and the response of the handler is still
+returned. An exception raised by the handler goes through untouched, and only the `request` entry is written then. Any
+HTTP method is logged, exactly as it was received.
 
 Duration is measured through a `TinyBlocks\Time\MonotonicClock` and a `Stopwatch`, so the reading is unaffected
 by wall-clock adjustments. When the request carries a correlation identifier (under the `correlationId`
@@ -40,6 +48,13 @@ composer require tiny-blocks/http-logging
 
 ## How to use
 
+Any PSR-3 logger works. The examples write with [tiny-blocks/logger](https://github.com/tiny-blocks/logger) and use the
+messages of `guzzlehttp/psr7`:
+
+```bash
+composer require tiny-blocks/logger guzzlehttp/psr7
+```
+
 ### Wiring the middleware
 
 Builds the middleware with a PSR-3 logger and processes a request through it.
@@ -54,15 +69,17 @@ use GuzzleHttp\Psr7\ServerRequest;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use Psr\Log\LoggerInterface;
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
 # Build the middleware with the default system monotonic clock and a PSR-3 logger.
 $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
 
 # Process an inbound request through the middleware.
 $response = $middleware->process(
-    new ServerRequest('GET', '/orders'),
+    new ServerRequest('GET', 'https://api.example.com/orders?page=2'),
     new class () implements RequestHandlerInterface {
         public function handle(ServerRequestInterface $request): ResponseInterface
         {
@@ -75,6 +92,17 @@ $response = $middleware->process(
 $response->getStatusCode();
 ```
 
+The two entries carry this context:
+
+| Field              | Entry      | Meaning                                                                       |
+|--------------------|------------|-------------------------------------------------------------------------------|
+| `method`           | Both       | The HTTP method, as it was received.                                          |
+| `uri`              | Both       | The scheme, host, port, and path. Never the user, the password, or the query. |
+| `query_parameters` | Both       | The query by field name, when there is one.                                   |
+| `body`             | Both       | The body by field name, when there is one, whole or as an excerpt.            |
+| `status_code`      | `response` | The status code.                                                              |
+| `duration_ms`      | `response` | The time the handler took, in milliseconds.                                   |
+
 ### Correlated logs
 
 When this middleware runs downstream from `CorrelationIdMiddleware`, every log entry it emits carries the
@@ -85,14 +113,43 @@ request's correlation identifier under the `correlation_id` context key, with no
 
 declare(strict_types=1);
 
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\ServerRequest;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
 use TinyBlocks\Http\CorrelationId\CorrelationIdMiddleware;
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
 
-# Composes the two middlewares: correlation-id first so the attribute exists by the time log runs.
-$correlationId = CorrelationIdMiddleware::create()->build();
-$log = LogMiddleware::create()->withLogger(logger: $logger)->build();
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
-# Every `request` and `response` entry emitted by $log will carry `correlation_id` in context.
+# The correlation identifier is resolved first, so it exists by the time the logging runs.
+$correlation = CorrelationIdMiddleware::build();
+$logging = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+# A framework does this chaining when both middlewares are added to its pipeline.
+$response = $correlation->process(
+    new ServerRequest('GET', '/orders', ['Correlation-Id' => 'req-abc-123']),
+    new readonly class ($logging) implements RequestHandlerInterface {
+        public function __construct(private LogMiddleware $logging)
+        {
+        }
+
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            return $this->logging->process($request, new class () implements RequestHandlerInterface {
+                public function handle(ServerRequestInterface $request): ResponseInterface
+                {
+                    return new Response(200);
+                }
+            });
+        }
+    }
+);
+
+# Both entries carry "correlation_id":"req-abc-123", and so does the response.
+$response->getHeaderLine('Correlation-Id');
 ```
 
 ### Customizing the clock
@@ -106,7 +163,10 @@ clock in tests).
 declare(strict_types=1);
 
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
 use TinyBlocks\Time\MonotonicClock;
+
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
 # Custom monotonic clock that returns a fixed reading on each call.
 $clock = new readonly class () implements MonotonicClock {
@@ -136,6 +196,9 @@ seconds. Each path is compared by exact equality with the request URI path, so `
 declare(strict_types=1);
 
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
 # Requests to the health check paths never produce a log entry, whether they succeed or fail.
 $middleware = LogMiddleware::create()
@@ -161,6 +224,9 @@ path that is also ignored is never logged.
 declare(strict_types=1);
 
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
 # Health checks are never logged, and the scheduled dispatch route is logged only when it fails.
 $middleware = LogMiddleware::create()
@@ -196,6 +262,9 @@ logger that redacts fields by name, such as the redactions of
 declare(strict_types=1);
 
 use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()->withComponent(component: 'orders')->build();
 
 # Bodies up to 4096 bytes are logged whole. A longer body is logged as an excerpt of at most 4096 bytes.
 $middleware = LogMiddleware::create()
@@ -214,6 +283,99 @@ The default leaves room for the rest of the entry. Docker's `awslogs` driver spl
 fragments that are no longer valid JSON, and an entry carries one body next to the method, the URI, the query
 parameters and the correlation identifier. 2048 bytes keeps the whole entry well under that line length, even when a
 logger escapes every non-ASCII character and the body triples in size.
+
+A number that JSON cannot represent, such as `1e999`, is logged as text (`INF`), so that the entry can be written by any
+logger. An integer too large for PHP is logged as text with every digit.
+
+### Bodies that are not captured
+
+A body is read only when reading it is safe and cheap. When it is not, the entry says so in `body_omitted`, with
+`body_bytes`, the size of the raw body, when the stream tells it:
+
+| `body_omitted` | When                                                                                    |
+|----------------|-----------------------------------------------------------------------------------------|
+| `not_seekable` | The body can be read only once, such as a pipe or a proxied stream. It stays untouched. |
+| `content_type` | A content type is declared, and it is not JSON, a form, or plain text.                  |
+| `too_large`    | The raw body is longer than 262144 bytes, or than the body limit when that is larger.   |
+| `unreadable`   | Reading or encoding the body failed.                                                    |
+
+The fields that a framework parsed from a request are logged when its body has another content type, such as a multipart
+form, or can be read only once and was already read to its end. The middleware never makes a request parse a JSON or
+form body that is too large, or a body that can be read only once and is still unread. A body that was read and holds no
+JSON object, JSON array, or form leaves no trace in the entry, and neither does an empty one.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\ServerRequest;
+use GuzzleHttp\Psr7\Utils;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()->withComponent(component: 'reports')->build();
+$middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+$response = $middleware->process(
+    new ServerRequest('GET', '/reports/42'),
+    new class () implements RequestHandlerInterface {
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            return new Response(200, ['Content-Type' => 'text/csv'], Utils::streamFor('id,total'));
+        }
+    }
+);
+
+# The response entry carries "body_omitted":"content_type","body_bytes":8.
+$response->getStatusCode();
+```
+
+### Masking sensitive fields
+
+Request bodies, response bodies, and query parameters are logged as they are, and they often carry passwords, tokens,
+and personal data. The middleware masks nothing by itself. Give it a logger that masks by field name, such as
+[tiny-blocks/logger](https://github.com/tiny-blocks/logger) with its redactions. Everything the caller sent is logged
+under its field name, so one rule covers the body and the query. The path is logged as it is, so keep secrets out of it.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Psr7\Response;
+use GuzzleHttp\Psr7\ServerRequest;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Logger\Redactions\SecretRedaction;
+use TinyBlocks\Logger\StreamLogger;
+
+$logger = StreamLogger::builder()
+    ->withComponent(component: 'identity')
+    ->withRedactions(SecretRedaction::default())
+    ->build();
+
+$middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+$response = $middleware->process(
+    new ServerRequest('POST', '/sessions?token=abc', [], '{"user":"bob","password":"correct horse"}'),
+    new class () implements RequestHandlerInterface {
+        public function handle(ServerRequestInterface $request): ResponseInterface
+        {
+            return new Response(204);
+        }
+    }
+);
+
+# The token and the password are masked in both entries.
+$response->getStatusCode();
+```
 
 ## License
 

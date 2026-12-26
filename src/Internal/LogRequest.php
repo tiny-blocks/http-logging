@@ -6,48 +6,30 @@ namespace TinyBlocks\Http\Logging\Internal;
 
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
-use TinyBlocks\Http\Server\Request;
 
 final readonly class LogRequest
 {
-    private function __construct(
-        private string $uri,
-        private array $body,
-        private string $method,
-        private array $queryParameters
-    ) {
+    private function __construct(private LoggedBody $body, private RequestTarget $target)
+    {
     }
 
     public static function from(ServerRequestInterface $request, BodyLimit $bodyLimit): LogRequest
     {
-        $typedRequest = Request::from(request: $request);
-        $decodedRequest = $typedRequest->decode();
-        $uri = $decodedRequest->uri();
-
         return new LogRequest(
-            uri: $uri->toString(),
-            body: $bodyLimit->contextOf(body: $decodedRequest->body()->toArray()),
-            method: $typedRequest->method()->value,
-            queryParameters: $uri->queryParameters()->toArray()
+            body: LoggedBody::ofRequest(request: $request, bodyLimit: $bodyLimit),
+            target: RequestTarget::of(request: $request)
         );
+    }
+
+    public function target(): RequestTarget
+    {
+        return $this->target;
     }
 
     public function writeTo(LoggerInterface $logger): void
     {
-        $logger->info('request', $this->toContext());
-    }
-
-    public function toContext(): array
-    {
-        $context = [
-            'method' => $this->method,
-            'uri'    => $this->uri
-        ];
-
-        if (!empty($this->queryParameters)) {
-            $context['query_parameters'] = $this->queryParameters;
-        }
-
-        return [...$context, ...$this->body];
+        Observation::of(observe: function () use ($logger): void {
+            $logger->info('request', [...$this->target->toContext(), ...$this->body->toContext()]);
+        });
     }
 }
