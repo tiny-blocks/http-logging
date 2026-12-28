@@ -9,6 +9,8 @@ use Psr\Http\Message\ServerRequestInterface;
 
 final readonly class LoggedBody
 {
+    private const string NAME = 'body';
+
     private function __construct(private array $context)
     {
     }
@@ -19,8 +21,10 @@ final readonly class LoggedBody
             $content = CapturedContent::from(ceiling: $bodyLimit->readCeiling(), message: $request);
             $fields = ($content->fromJson() ?? $content->fromForm(request: $request));
 
-            return empty($fields) ? $content->omission() : $bodyLimit->contextOf(fields: $fields);
-        })->outcomeOr(fallback: Omission::UNREADABLE->toContext());
+            return is_null($fields)
+                ? $content->omissionContext(name: self::NAME)
+                : $bodyLimit->appliedTo(fields: $fields)->toContext(name: self::NAME);
+        })->outcomeOr(fallback: Omission::UNREADABLE->toContext(name: self::NAME));
 
         return new LoggedBody(context: $context);
     }
@@ -31,8 +35,10 @@ final readonly class LoggedBody
             $content = CapturedContent::from(ceiling: $bodyLimit->readCeiling(), message: $response);
             $fields = $content->fromJson();
 
-            return empty($fields) ? $content->omission() : $bodyLimit->contextOf(fields: $fields);
-        })->outcomeOr(fallback: Omission::UNREADABLE->toContext());
+            return is_null($fields)
+                ? $content->omissionContext(name: self::NAME)
+                : $bodyLimit->appliedTo(fields: $fields)->toContext(name: self::NAME);
+        })->outcomeOr(fallback: Omission::UNREADABLE->toContext(name: self::NAME));
 
         return new LoggedBody(context: $context);
     }

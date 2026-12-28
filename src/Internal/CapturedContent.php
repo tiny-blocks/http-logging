@@ -10,6 +10,7 @@ use Psr\Http\Message\ServerRequestInterface;
 final readonly class CapturedContent
 {
     private const int MAX_DEPTH = 500;
+    private const int JSON_FLAGS = (JSON_BIGINT_AS_STRING | JSON_INVALID_UTF8_SUBSTITUTE);
 
     private function __construct(
         private ?int $size,
@@ -39,30 +40,34 @@ final readonly class CapturedContent
         );
     }
 
-    public function fromForm(ServerRequestInterface $request): array
+    public function fromForm(ServerRequestInterface $request): ?array
     {
         if ($this->omission?->isTooLarge()) {
-            return [];
+            return null;
         }
 
         $fields = ParsedBody::of(request: $request)->toArray();
 
         if (empty($fields) && $this->mediaType->isForm()) {
-            parse_str($this->text, $fields);
+            @parse_str(str_replace("\0", '%00', $this->text), $fields);
         }
 
-        return $fields;
+        return empty($fields) ? null : $fields;
     }
 
     public function fromJson(): ?array
     {
-        $fields = json_decode($this->text, true, self::MAX_DEPTH, JSON_BIGINT_AS_STRING);
+        $fields = json_decode($this->text, true, self::MAX_DEPTH, self::JSON_FLAGS);
 
         return is_array($fields) ? $fields : null;
     }
 
-    public function omission(): array
+    public function omissionContext(string $name): array
     {
-        return ($this->omission?->toContextWithSize(size: $this->size) ?? []);
+        if (is_null($this->omission) && trim($this->text) !== '') {
+            return Omission::NO_FIELDS->toContextWithSize(name: $name, size: strlen($this->text));
+        }
+
+        return ($this->omission?->toContextWithSize(name: $name, size: $this->size) ?? []);
     }
 }

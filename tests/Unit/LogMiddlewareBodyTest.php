@@ -136,22 +136,61 @@ final class LogMiddlewareBodyTest extends TestCase
         );
     }
 
-    public function testRequestBodyWhenItIsPlainTextThenTheEntryHasNoBody(): void
+    #[DataProvider('contentWithoutFieldsDataProvider')]
+    public function testResponseBodyWhenItHasNoFieldsThenTheEntrySaysWhy(string $content, string $contentType): void
     {
-        /** @Given a request with a plain text body */
-        $request = new ServerRequest('POST', '/notes', ['Content-Type' => 'text/plain'], 'paid=yes');
+        /** @Given a handler that returns the content and the content type of the data set */
+        $handler = new CapturingHandler(response: new Response(400, ['Content-Type' => $contentType], $content));
 
         /** @And a logger that captures every entry */
         $logger = new CapturingLogger();
 
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+        /** @And a middleware with a deterministic clock */
+        $middleware = LogMiddleware::create()
+            ->withClock(clock: new ClockFake(initial: 0, increment: 2_000_000))
+            ->withLogger(logger: $logger)
+            ->build();
 
-        /** @When the middleware processes the request */
-        $middleware->process($request, new CapturingHandler());
+        /** @When the middleware processes a request */
+        $middleware->process(new ServerRequest('GET', '/orders/1'), $handler);
 
-        /** @Then the request entry says nothing about a body */
-        self::assertSame(['method' => 'POST', 'uri' => '/notes'], $logger->entries()[0]['context']);
+        /** @Then the response entry has the reason and the size of the body */
+        self::assertSame(
+            [
+                'method'       => 'GET',
+                'uri'          => '/orders/1',
+                'status_code'  => 400,
+                'duration_ms'  => 2.0,
+                'body_omitted' => 'no_fields',
+                'body_bytes'   => strlen($content)
+            ],
+            $logger->entries()[1]['context']
+        );
+    }
+
+    #[DataProvider('emptyContentDataProvider')]
+    public function testResponseBodyWhenItIsEmptyThenTheEntrySaysNothing(string $content, string $contentType): void
+    {
+        /** @Given a handler that returns the content and the content type of the data set */
+        $handler = new CapturingHandler(response: new Response(200, ['Content-Type' => $contentType], $content));
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware with a deterministic clock */
+        $middleware = LogMiddleware::create()
+            ->withClock(clock: new ClockFake(initial: 0, increment: 2_000_000))
+            ->withLogger(logger: $logger)
+            ->build();
+
+        /** @When the middleware processes a request */
+        $middleware->process(new ServerRequest('GET', '/orders/1'), $handler);
+
+        /** @Then the response entry says nothing about a body */
+        self::assertSame(
+            ['method' => 'GET', 'uri' => '/orders/1', 'status_code' => 200, 'duration_ms' => 2.0],
+            $logger->entries()[1]['context']
+        );
     }
 
     public function testBodyWhenTheLimitIsTheLargestIntegerThenLoggedWhole(): void
@@ -177,29 +216,31 @@ final class LogMiddlewareBodyTest extends TestCase
         self::assertSame(['text' => str_repeat('a', 9000)], $logger->entries()[1]['context']['body']);
     }
 
-    #[DataProvider('contentWithoutFieldsDataProvider')]
-    public function testResponseBodyWhenItHasNoFieldsThenTheEntryHasNoBody(string $content, string $contentType): void
-    {
-        /** @Given a handler that returns the content and the content type of the data set */
-        $handler = new CapturingHandler(response: new Response(200, ['Content-Type' => $contentType], $content));
+    #[DataProvider('measuredBodyDataProvider')]
+    public function testRequestBodyWhenCutThenNothingThatCannotFitIsMeasured(
+        int $limit,
+        array $fields,
+        int $measurements
+    ): void {
+        /** @Given a note that counts how many times it is measured, 6 bytes long once encoded */
+        $note = new MeasuredNote(text: 'paid');
 
-        /** @And a logger that captures every entry */
-        $logger = new CapturingLogger();
+        /** @And the fields of the data set with the note in the place of each null */
+        array_walk_recursive($fields, static function (mixed &$field) use ($note): void {
+            $field ??= $note;
+        });
 
-        /** @And a middleware with a deterministic clock */
+        /** @And a middleware with the body limit of the data set */
         $middleware = LogMiddleware::create()
-            ->withClock(clock: new ClockFake(initial: 0, increment: 2_000_000))
-            ->withLogger(logger: $logger)
+            ->withLogger(logger: new CapturingLogger())
+            ->withBodyLimit(bytes: $limit)
             ->build();
 
-        /** @When the middleware processes a request */
-        $middleware->process(new ServerRequest('GET', '/orders/1'), $handler);
+        /** @When the middleware processes a request with those fields */
+        $middleware->process(new ServerRequest('POST', '/notes')->withParsedBody($fields), new CapturingHandler());
 
-        /** @Then the response entry says nothing about a body */
-        self::assertSame(
-            ['method' => 'GET', 'uri' => '/orders/1', 'status_code' => 200, 'duration_ms' => 2.0],
-            $logger->entries()[1]['context']
-        );
+        /** @Then the note was measured as many times as the data set tells */
+        self::assertSame($measurements, $note->measurements());
     }
 
     #[DataProvider('readContentTypeDataProvider')]
@@ -266,6 +307,29 @@ final class LogMiddlewareBodyTest extends TestCase
 
         /** @And the size of the whole body */
         self::assertSame(262144, $logger->entries()[1]['context']['body_truncated_from_bytes']);
+    }
+
+    public function testRequestBodyWhenItsFormHasANulByteThenEveryFieldIsLogged(): void
+    {
+        /** @Given a request with a form that has a NUL byte before its last field */
+        $request = new ServerRequest(
+            'PUT',
+            '/orders/1',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            "note=a\0b&city=sp"
+        );
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry has the field with the byte and the one after it */
+        self::assertSame(['note' => "a\0b", 'city' => 'sp'], $logger->entries()[0]['context']['body']);
     }
 
     #[DataProvider('unreadContentTypeDataProvider')]
@@ -450,6 +514,27 @@ final class LogMiddlewareBodyTest extends TestCase
         );
     }
 
+    public function testRequestBodyWhenItIsPlainTextThenTheEntrySaysThatItHasNoFields(): void
+    {
+        /** @Given a request with a plain text body */
+        $request = new ServerRequest('POST', '/notes', ['Content-Type' => 'text/plain'], 'paid=yes');
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry says why the body is not there */
+        self::assertSame(
+            ['method' => 'POST', 'uri' => '/notes', 'body_omitted' => 'no_fields', 'body_bytes' => 8],
+            $logger->entries()[0]['context']
+        );
+    }
+
     public function testRequestBodyWhenOverTheReadCeilingThenItsParsedBodyIsNotLogged(): void
     {
         /** @Given a request with a JSON body of 262145 bytes, one more than is read, that was already parsed */
@@ -508,10 +593,76 @@ final class LogMiddlewareBodyTest extends TestCase
         self::assertSame([...array_fill(0, 32, 8192), 1], $body->requestedLengths());
     }
 
-    public function testRequestBodyWhenDeeplyNestedThenItsContentIsNotMeasuredAtEveryLevel(): void
+    public function testBodyWhenItsJsonHasAByteThatIsNotUtf8ThenLoggedWithAReplacement(): void
     {
-        /** @Given a note that counts how many times it is measured, 28 bytes long once encoded */
-        $note = new MeasuredNote(text: 'abcdefghijklmnopqrstuvwxyz');
+        /** @Given a request with a JSON body that has a byte that is not valid UTF-8 */
+        $request = new ServerRequest('POST', '/users', [], "{\"user\":\"Jos\xE9\",\"id\":7}");
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry has the body with the replacement character in place of the byte */
+        self::assertSame(['user' => "Jos\u{FFFD}", 'id' => 7], $logger->entries()[0]['context']['body']);
+    }
+
+    public function testRequestBodyWhenItsFormHasTooManyFieldsThenTheOnesReadAreLogged(): void
+    {
+        /** @Given a request with a form of 1001 fields, one more than PHP reads */
+        $request = new ServerRequest(
+            'POST',
+            '/orders',
+            ['Content-Type' => 'application/x-www-form-urlencoded'],
+            str_repeat('p[]&', 1001)
+        );
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware with room for every field */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->withBodyLimit(bytes: 100_000)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry has the 1000 fields that PHP read, and no warning was raised */
+        self::assertSame(['p' => array_fill(0, 1000, '')], $logger->entries()[0]['context']['body']);
+    }
+
+    public function testRequestBodyWhenItsJsonIsBrokenThenTheEntrySaysThatItHasNoFields(): void
+    {
+        /** @Given a request with a JSON body cut in half and a size that is not known */
+        $request = new ServerRequest('POST', '/orders', ['Content-Type' => 'application/json'])
+            ->withBody(new StreamSpy(stream: Utils::streamFor('{"id":1,')));
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry has the reason and the size of what was read */
+        self::assertSame(
+            ['method' => 'POST', 'uri' => '/orders', 'body_omitted' => 'no_fields', 'body_bytes' => 8],
+            $logger->entries()[0]['context']
+        );
+    }
+
+    #[DataProvider('nestedNoteDataProvider')]
+    public function testRequestBodyWhenDeeplyNestedThenItsContentIsNotMeasuredAtEveryLevel(
+        int $letters,
+        int $measurements
+    ): void {
+        /** @Given a note, as long as the data set tells, that counts how many times it is measured */
+        $note = new MeasuredNote(text: str_repeat('a', $letters));
 
         /** @And a request whose parsed body holds the note three levels down */
         $request = new ServerRequest('POST', '/notes')->withParsedBody(['n' => ['n' => ['n' => $note]]]);
@@ -519,7 +670,7 @@ final class LogMiddlewareBodyTest extends TestCase
         /** @And a logger that captures every entry */
         $logger = new CapturingLogger();
 
-        /** @And a middleware whose body limit is 40 bytes, the size of the second level */
+        /** @And a middleware whose body limit is 40 bytes, so no more than 320 are spent on what does not fit */
         $middleware = LogMiddleware::create()->withLogger(logger: $logger)->withBodyLimit(bytes: 40)->build();
 
         /** @When the middleware processes the request */
@@ -528,8 +679,8 @@ final class LogMiddlewareBodyTest extends TestCase
         /** @Then the request entry carries the levels that fit, without the note */
         self::assertSame(['n' => ['n' => []]], $logger->entries()[0]['context']['body']);
 
-        /** @And the note was measured with the whole body, with the second level, and alone */
-        self::assertSame(3, $note->measurements());
+        /** @And the note was measured as many times as the data set tells */
+        self::assertSame($measurements, $note->measurements());
     }
 
     public function testResponseBodyWhenTheBodyLimitIsOverTheReadCeilingThenReadUpToTheLimit(): void
@@ -550,6 +701,24 @@ final class LogMiddlewareBodyTest extends TestCase
 
         /** @Then the response entry carries the whole body */
         self::assertSame(['text' => str_repeat('a', 299989)], $logger->entries()[1]['context']['body']);
+    }
+
+    public function testRequestBodyWhenCutAndWithoutAWholeCharacterThenOnlyTheEllipsisIsLogged(): void
+    {
+        /** @Given a request with a parsed body, over 24 bytes long, whose text has no byte that starts a character */
+        $request = new ServerRequest('POST', '/notes')->withParsedBody(['note' => str_repeat("\x80", 40)]);
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware whose body limit is 24 bytes */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->withBodyLimit(bytes: 24)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the text is only the sign of the cut */
+        self::assertSame(['note' => '…'], $logger->entries()[0]['context']['body']);
     }
 
     public static function formDataProvider(): array
@@ -587,7 +756,7 @@ final class LogMiddlewareBodyTest extends TestCase
             ],
             'One level deeper'             => [
                 'levels'   => 500,
-                'expected' => []
+                'expected' => ['body_omitted' => 'no_fields', 'body_bytes' => 1000]
             ]
         ];
     }
@@ -598,6 +767,60 @@ final class LogMiddlewareBodyTest extends TestCase
             'Beginning' => [0],
             'Middle'    => [3],
             'End'       => [8]
+        ];
+    }
+
+    public static function nestedNoteDataProvider(): array
+    {
+        return [
+            'Second level spends the 320 bytes'  => ['letters' => 306, 'measurements' => 3],
+            'Second level leaves one byte of it' => ['letters' => 305, 'measurements' => 4]
+        ];
+    }
+
+    public static function emptyContentDataProvider(): array
+    {
+        return [
+            'Spaces'       => ['content' => " \n", 'contentType' => 'application/json'],
+            'Empty list'   => ['content' => '[]', 'contentType' => 'application/json'],
+            'Empty video'  => ['content' => '', 'contentType' => 'video/mp4'],
+            'Empty object' => ['content' => ' {} ', 'contentType' => 'application/json']
+        ];
+    }
+
+    public static function measuredBodyDataProvider(): array
+    {
+        return [
+            'List that may fit'             => [
+                'limit'        => 16,
+                'fields'       => [[null, 1, 1, 1, 1, 1, 1]],
+                'measurements' => 3
+            ],
+            'List too long to fit'          => [
+                'limit'        => 16,
+                'fields'       => [[null, 1, 1, 1, 1, 1, 1, 1]],
+                'measurements' => 2
+            ],
+            'Lists inside a list'           => [
+                'limit'        => 16,
+                'fields'       => [[[null, 1, 1], [1, 1, 1, 1]]],
+                'measurements' => 2
+            ],
+            'Field with no byte left'       => [
+                'limit'        => 6,
+                'fields'       => ['a' => null],
+                'measurements' => 2
+            ],
+            'Field after the last byte'     => [
+                'limit'        => 5,
+                'fields'       => ['a' => null],
+                'measurements' => 1
+            ],
+            'Element after a text left out' => [
+                'limit'        => 5,
+                'fields'       => ['abcdefghijklmnop', null],
+                'measurements' => 1
+            ]
         ];
     }
 
@@ -634,11 +857,12 @@ final class LogMiddlewareBodyTest extends TestCase
     public static function contentWithoutFieldsDataProvider(): array
     {
         return [
-            'Text'          => ['content' => 'accepted', 'contentType' => 'text/plain'],
-            'Empty list'    => ['content' => '[]', 'contentType' => 'application/json'],
-            'JSON text'     => ['content' => '"accepted"', 'contentType' => 'application/json'],
-            'Empty video'   => ['content' => '', 'contentType' => 'video/mp4'],
-            'Form response' => ['content' => 'a=1', 'contentType' => 'application/x-www-form-urlencoded']
+            'Text'               => ['content' => 'accepted', 'contentType' => 'text/plain'],
+            'JSON text'          => ['content' => '"accepted"', 'contentType' => 'application/json'],
+            'Broken JSON'        => ['content' => '{"id":1,}', 'contentType' => 'application/json'],
+            'JSON after a mark'  => ['content' => "\u{FEFF}{\"id\":1}", 'contentType' => 'application/json'],
+            'Form in a response' => ['content' => 'a=1', 'contentType' => 'application/x-www-form-urlencoded'],
+            'Type not declared'  => ['content' => '<h1>Hello</h1>', 'contentType' => '']
         ];
     }
 }

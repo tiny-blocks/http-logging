@@ -28,18 +28,9 @@ final readonly class BodyLimit
         return new BodyLimit(bytes: $limit);
     }
 
-    public function contextOf(array $fields): array
+    public function appliedTo(array $fields): LimitedFields
     {
-        $body = EncodableFields::from(elements: $fields);
-        $size = $body->size();
-
-        if ($size <= $this->bytes) {
-            return ['body' => $body->toArray()];
-        }
-
-        $excerpt = Excerpt::within(budget: ByteBudget::of(bytes: $this->bytes), elements: $body->toArray());
-
-        return ['body' => $excerpt->toArray(), 'body_truncated_from_bytes' => $size];
+        return LimitedFields::within(bytes: $this->bytes, elements: $fields);
     }
 
     public function readCeiling(): int
