@@ -10,12 +10,12 @@ use Psr\Log\LoggerInterface;
 use TinyBlocks\Time\MonotonicClock;
 use TinyBlocks\Time\Stopwatch;
 
-final readonly class LogExchange
+final readonly class LogExchange implements Exchange
 {
     private function __construct(
         private LoggerInterface $logger,
+        private EntryContent $content,
         private LogRequest $request,
-        private BodyLimit $bodyLimit,
         private Stopwatch $stopwatch
     ) {
     }
@@ -23,27 +23,26 @@ final readonly class LogExchange
     public static function start(
         MonotonicClock $clock,
         LoggerInterface $logger,
-        ServerRequestInterface $request,
-        BodyLimit $bodyLimit
+        EntryContent $content,
+        ServerRequestInterface $request
     ): LogExchange {
-        $requestLog = LogRequest::from(request: $request, bodyLimit: $bodyLimit);
+        $requestLog = $content->ofRequest(request: $request);
         $requestLog->writeTo(logger: $logger);
 
         return new LogExchange(
             logger: $logger,
+            content: $content,
             request: $requestLog,
-            bodyLimit: $bodyLimit,
             stopwatch: Stopwatch::start(clock: $clock)
         );
     }
 
     public function complete(ResponseInterface $response): void
     {
-        LogResponse::from(
-            target: $this->request->target(),
+        $this->content->ofResponse(
+            shared: $this->request->shared(),
             elapsed: $this->stopwatch->elapsed(),
-            response: $response,
-            bodyLimit: $this->bodyLimit
+            response: $response
         )->writeTo(logger: $this->logger);
     }
 }

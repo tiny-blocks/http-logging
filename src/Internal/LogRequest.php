@@ -4,32 +4,28 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\Logging\Internal;
 
-use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 
 final readonly class LogRequest
 {
-    private function __construct(private LoggedBody $body, private RequestTarget $target)
+    private function __construct(private LoggedBody $body, private SharedFields $shared)
     {
     }
 
-    public static function from(ServerRequestInterface $request, BodyLimit $bodyLimit): LogRequest
+    public static function from(LoggedBody $body, SharedFields $shared): LogRequest
     {
-        return new LogRequest(
-            body: LoggedBody::ofRequest(request: $request, bodyLimit: $bodyLimit),
-            target: RequestTarget::of(request: $request)
-        );
+        return new LogRequest(body: $body, shared: $shared);
     }
 
-    public function target(): RequestTarget
+    public function shared(): SharedFields
     {
-        return $this->target;
+        return $this->shared;
     }
 
     public function writeTo(LoggerInterface $logger): void
     {
         Observation::of(observe: function () use ($logger): void {
-            $logger->info('request', [...$this->target->toContext(), ...$this->body->toContext()]);
+            $logger->info('request', $this->shared->joinedWith(fields: $this->body->toContext()));
         });
     }
 }

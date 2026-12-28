@@ -26,6 +26,6 @@ final readonly class EncodedJson
 
     public function textWithin(int $bytes): string
     {
-        return mb_strcut(substr($this->json, 1, -1), 0, $bytes, 'UTF-8');
+        return TextPrefix::upTo(text: substr($this->json, 1, -1), bytes: $bytes)->toString();
     }
 }

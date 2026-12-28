@@ -16,70 +16,7 @@ use TinyBlocks\Http\Logging\LogMiddleware;
 
 final class LogMiddlewareTest extends TestCase
 {
-    public function testLogsDifferentHttpMethods(): void
-    {
-        /** @Given a logger that captures all request contexts */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        $capturedMethods = [];
-
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedMethods): void {
-                if ($message === 'request') {
-                    $capturedMethods[] = $context['method'];
-                }
-            });
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes requests with different HTTP methods */
-        $methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
-
-        foreach ($methods as $method) {
-            $request = new ServerRequest($method, '/resource');
-            $handler = new CapturingHandler(response: new Response(200));
-            $middleware->process($request, $handler);
-        }
-
-        /** @Then all methods should have been logged */
-        self::assertSame($methods, $capturedMethods);
-    }
-
-    public function testLogsQueryParamsWhenPresent(): void
-    {
-        /** @Given a GET request with query parameters */
-        $request = new ServerRequest('GET', '/users?page=1&limit=10')
-            ->withQueryParams(['page' => '1', 'limit' => '10']);
-
-        /** @And a handler that returns a successful response */
-        $handler = new CapturingHandler(response: new Response(200));
-
-        /** @And a logger that captures the request context */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        $capturedContext = [];
-
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
-                if ($message === 'request') {
-                    $capturedContext = $context;
-                }
-            });
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
-
-        /** @Then the request context should contain the query parameters */
-        self::assertArrayHasKey('query_parameters', $capturedContext);
-        self::assertSame('1', $capturedContext['query_parameters']['page']);
-        self::assertSame('10', $capturedContext['query_parameters']['limit']);
-    }
-
-    public function testLogsRequestBodyWhenPresent(): void
+    public function testRequestBodyWhenPresentThenLogged(): void
     {
         /** @Given a POST request with a parsed JSON body */
         $request = new ServerRequest('POST', '/users')
@@ -112,7 +49,7 @@ final class LogMiddlewareTest extends TestCase
         self::assertSame('john@example.com', $capturedContext['body']['email']);
     }
 
-    public function testLogsResponseBodyWhenPresent(): void
+    public function testResponseBodyWhenPresentThenLogged(): void
     {
         /** @Given a GET request */
         $request = new ServerRequest('GET', '/users/1');
@@ -147,37 +84,76 @@ final class LogMiddlewareTest extends TestCase
         self::assertSame('John', $capturedContext['body']['name']);
     }
 
-    public function testLogsOmitsQueryParamsWhenAbsent(): void
+    public function testResponseBodyWhenLoggedThenStillReadable(): void
     {
-        /** @Given a GET request without query parameters */
+        /** @Given a GET request */
         $request = new ServerRequest('GET', '/users');
 
-        /** @And a handler that returns a successful response */
-        $handler = new CapturingHandler(response: new Response(200));
+        /** @And a handler that returns a response with a JSON body */
+        $bodyContent = '{"id":1}';
+        $handler = new CapturingHandler(
+            response: new Response(200, ['Content-Type' => 'application/json'], $bodyContent)
+        );
 
-        /** @And a logger that captures the request context */
+        /** @And a logger */
         $logger = $this->createStub(LoggerInterface::class);
-
-        $capturedContext = [];
-
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
-                if ($message === 'request') {
-                    $capturedContext = $context;
-                }
-            });
 
         /** @And a middleware configured with the logger */
         $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
 
         /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
+        $actual = $middleware->process($request, $handler);
 
-        /** @Then the request context should not contain query_parameters */
-        self::assertArrayNotHasKey('query_parameters', $capturedContext);
+        /** @Then the response body should still be fully readable after logging consumed it */
+        self::assertSame($bodyContent, $actual->getBody()->__toString());
     }
 
-    public function testLogsOmitsRequestBodyWhenAbsent(): void
+    public function testResponseWhenLoggedThenReturnedUnchanged(): void
+    {
+        /** @Given a GET request */
+        $request = new ServerRequest('GET', '/data');
+
+        /** @And a handler that returns a response with custom headers and body */
+        $expectedResponse = new Response(
+            200,
+            ['X-Custom' => 'value', 'Content-Type' => 'application/json'],
+            '{"data":"test"}'
+        );
+        $handler = new CapturingHandler(response: $expectedResponse);
+
+        /** @And a logger */
+        $logger = $this->createStub(LoggerInterface::class);
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $actual = $middleware->process($request, $handler);
+
+        /** @Then the response should be the exact same instance returned by the handler */
+        self::assertSame($expectedResponse, $actual);
+
+        /** @And the custom header should be preserved */
+        self::assertSame('value', $actual->getHeaderLine('X-Custom'));
+    }
+
+    #[DataProvider('httpMethodDataProvider')]
+    public function testMethodWhenLoggedThenTheRequestEntryHasIt(string $method): void
+    {
+        /** @Given a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes a request with the method of the data set */
+        $middleware->process(new ServerRequest($method, '/resource'), new CapturingHandler());
+
+        /** @Then the request entry has the method */
+        self::assertSame($method, $logger->entries()[0]['context']['method']);
+    }
+
+    public function testRequestBodyWhenAbsentThenTheEntryOmitsIt(): void
     {
         /** @Given a GET request without a body */
         $request = new ServerRequest('GET', '/users');
@@ -207,7 +183,7 @@ final class LogMiddlewareTest extends TestCase
         self::assertArrayNotHasKey('body', $capturedContext);
     }
 
-    public function testLogsOmitsResponseBodyWhenEmpty(): void
+    public function testResponseBodyWhenEmptyThenTheEntryOmitsIt(): void
     {
         /** @Given a DELETE request */
         $request = new ServerRequest('DELETE', '/users/1');
@@ -237,136 +213,7 @@ final class LogMiddlewareTest extends TestCase
         self::assertArrayNotHasKey('body', $capturedContext);
     }
 
-    public function testLogsRequestAndResponseOnSuccess(): void
-    {
-        /** @Given a GET request */
-        $request = new ServerRequest('GET', '/users');
-
-        /** @And a handler that returns a successful response */
-        $handler = new CapturingHandler(response: new Response(200, [], '{"status":"ok"}'));
-
-        /** @And a logger that expects to log request and response */
-        $logger = $this->createMock(LoggerInterface::class);
-
-        $logger->expects(self::exactly(2))
-            ->method('info')
-            ->willReturnCallback(function (string $message, array $context): void {
-                match ($message) {
-                    'request'  => self::assertSame('GET', $context['method']),
-                    'response' => self::assertSame(200, $context['status_code']),
-                    default    => self::fail("Unexpected log message: $message")
-                };
-            });
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $actual = $middleware->process($request, $handler);
-
-        /** @Then the response should be returned unchanged */
-        self::assertSame(200, $actual->getStatusCode());
-    }
-
-    public function testLogsResponseIsReturnedUnchanged(): void
-    {
-        /** @Given a GET request */
-        $request = new ServerRequest('GET', '/data');
-
-        /** @And a handler that returns a response with custom headers and body */
-        $expectedResponse = new Response(
-            200,
-            ['X-Custom' => 'value', 'Content-Type' => 'application/json'],
-            '{"data":"test"}'
-        );
-        $handler = new CapturingHandler(response: $expectedResponse);
-
-        /** @And a logger */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $actual = $middleware->process($request, $handler);
-
-        /** @Then the response should be the exact same instance returned by the handler */
-        self::assertSame($expectedResponse, $actual);
-
-        /** @And the custom header should be preserved */
-        self::assertSame('value', $actual->getHeaderLine('X-Custom'));
-    }
-
-    public function testLogsOmitsResponseBodyWhenNotJson(): void
-    {
-        /** @Given a GET request */
-        $request = new ServerRequest('GET', '/page');
-
-        /** @And a handler that returns an HTML response */
-        $handler = new CapturingHandler(
-            response: new Response(200, ['Content-Type' => 'text/html'], '<h1>Hello</h1>')
-        );
-
-        /** @And a logger that captures the response context */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        $capturedContext = [];
-
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
-                if ($message === 'response') {
-                    $capturedContext = $context;
-                }
-            });
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
-
-        /** @Then the response context should not contain body since it's not JSON */
-        self::assertArrayNotHasKey('body', $capturedContext);
-    }
-
-    public function testLogsWithCorrelationIdWhenPresent(): void
-    {
-        /** @Given a correlation ID */
-        $correlationId = $this->createStub(CorrelationId::class);
-        $correlationId->method('toString')->willReturn('req-abc-123');
-
-        /** @And a GET request carrying the correlation ID */
-        $request = new ServerRequest('GET', '/users')
-            ->withAttribute('correlationId', $correlationId);
-
-        /** @And a handler that returns a successful response */
-        $handler = new CapturingHandler(response: new Response(200));
-
-        /** @And a logger that expects correlated log() calls and no direct level methods */
-        $logger = $this->createMock(LoggerInterface::class);
-
-        $logger->expects(self::never())->method('info');
-        $logger->expects(self::never())->method('error');
-        $logger->expects(self::exactly(2))
-            ->method('log')
-            ->with(
-                'info',
-                self::anything(),
-                self::callback(function (array $context): bool {
-                    return isset($context['correlation_id'])
-                        && $context['correlation_id'] === 'req-abc-123';
-                })
-            );
-
-        /** @And a middleware configured with the base logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
-        /** @Then the correlation ID is present in each log call context (verified by mock expectations) */
-    }
-
-    public function testLogsErrorLevelOnServerErrorResponse(): void
+    public function testResponseWhenServerErrorThenLoggedAsError(): void
     {
         /** @Given a DELETE request */
         $request = new ServerRequest('DELETE', '/account/123');
@@ -402,13 +249,45 @@ final class LogMiddlewareTest extends TestCase
         self::assertSame(500, $actual->getStatusCode());
     }
 
-    public function testLogsResponseContextContainsDuration(): void
+    public function testQueryWhenAbsentThenTheRequestEntryOmitsIt(): void
     {
-        /** @Given a GET request */
-        $request = new ServerRequest('GET', '/health');
+        /** @Given a GET request without query parameters */
+        $request = new ServerRequest('GET', '/users');
 
         /** @And a handler that returns a successful response */
         $handler = new CapturingHandler(response: new Response(200));
+
+        /** @And a logger that captures the request context */
+        $logger = $this->createStub(LoggerInterface::class);
+
+        $capturedContext = [];
+
+        $logger->method('info')
+            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
+                if ($message === 'request') {
+                    $capturedContext = $context;
+                }
+            });
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+
+        /** @Then the request context should not contain query_parameters */
+        self::assertArrayNotHasKey('query_parameters', $capturedContext);
+    }
+
+    public function testResponseBodyWhenNotJsonThenTheEntryOmitsIt(): void
+    {
+        /** @Given a GET request */
+        $request = new ServerRequest('GET', '/page');
+
+        /** @And a handler that returns an HTML response */
+        $handler = new CapturingHandler(
+            response: new Response(200, ['Content-Type' => 'text/html'], '<h1>Hello</h1>')
+        );
 
         /** @And a logger that captures the response context */
         $logger = $this->createStub(LoggerInterface::class);
@@ -428,27 +307,11 @@ final class LogMiddlewareTest extends TestCase
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
 
-        /** @Then the response context should contain a non-negative duration in milliseconds */
-        self::assertArrayHasKey('duration_ms', $capturedContext);
-        self::assertIsFloat($capturedContext['duration_ms']);
-        self::assertGreaterThanOrEqual(0.0, $capturedContext['duration_ms']);
-        self::assertLessThan(60000.0, $capturedContext['duration_ms']);
+        /** @Then the response context should not contain body since it's not JSON */
+        self::assertArrayNotHasKey('body', $capturedContext);
     }
 
-    public function testBuilderThrowsWhenLoggerNotConfigured(): void
-    {
-        /** @Given a builder with no logger configured */
-        $builder = LogMiddleware::create();
-
-        /** @Then an exception indicating missing logger configuration is raised */
-        $this->expectException(LoggerNotConfigured::class);
-        $this->expectExceptionMessage('A Logger must be provided to build the LogMiddleware.');
-
-        /** @When attempting to build the middleware */
-        $builder->build();
-    }
-
-    public function testLogsWarningLevelOnClientErrorResponse(): void
+    public function testResponseWhenClientErrorThenLoggedAsWarning(): void
     {
         /** @Given a POST request */
         $request = new ServerRequest('POST', '/users');
@@ -517,21 +380,25 @@ final class LogMiddlewareTest extends TestCase
         self::assertSame($response, $actual);
     }
 
-    public function testLogsWithBaseLoggerWhenCorrelationIdIsAbsent(): void
+    public function testQueryWhenPresentThenLoggedInTheRequestEntry(): void
     {
-        /** @Given a request without a correlation ID attribute */
-        $request = new ServerRequest('GET', '/health');
+        /** @Given a GET request with query parameters */
+        $request = new ServerRequest('GET', '/users?page=1&limit=10')
+            ->withQueryParams(['page' => '1', 'limit' => '10']);
 
         /** @And a handler that returns a successful response */
         $handler = new CapturingHandler(response: new Response(200));
 
-        /** @And a logger that expects info to be called directly */
-        $logger = $this->createMock(LoggerInterface::class);
+        /** @And a logger that captures the request context */
+        $logger = $this->createStub(LoggerInterface::class);
 
-        $logger->expects(self::exactly(2))
-            ->method('info')
-            ->willReturnCallback(function (string $message): void {
-                self::assertContains($message, ['request', 'response']);
+        $capturedContext = [];
+
+        $logger->method('info')
+            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
+                if ($message === 'request') {
+                    $capturedContext = $context;
+                }
             });
 
         /** @And a middleware configured with the logger */
@@ -539,7 +406,11 @@ final class LogMiddlewareTest extends TestCase
 
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
-        /** @Then the base logger should have been used directly (verified by mock expectations) */
+
+        /** @Then the request context should contain the query parameters */
+        self::assertArrayHasKey('query_parameters', $capturedContext);
+        self::assertSame('1', $capturedContext['query_parameters']['page']);
+        self::assertSame('10', $capturedContext['query_parameters']['limit']);
     }
 
     public function testBodyLimitWhenZeroThenOnlyTheBodySizeIsLogged(): void
@@ -570,42 +441,78 @@ final class LogMiddlewareTest extends TestCase
                 'uri'                       => '/documents/1',
                 'status_code'               => 200,
                 'duration_ms'               => 2.0,
-                'body'                      => [],
                 'body_truncated_from_bytes' => 8
             ],
             $logger->entries()[1]['context']
         );
     }
 
-    public function testLogsRequestContextAlwaysContainsMethodAndUri(): void
+    public function testCorrelationIdWhenPresentThenTheEntriesHaveIt(): void
     {
-        /** @Given a PUT request to a specific URI */
-        $request = new ServerRequest('PUT', '/orders/42');
+        /** @Given a correlation ID */
+        $correlationId = $this->createStub(CorrelationId::class);
+        $correlationId->method('toString')->willReturn('req-abc-123');
+
+        /** @And a GET request carrying the correlation ID */
+        $request = new ServerRequest('GET', '/users')
+            ->withAttribute('correlationId', $correlationId);
 
         /** @And a handler that returns a successful response */
         $handler = new CapturingHandler(response: new Response(200));
 
-        /** @And a logger that captures the request context */
-        $logger = $this->createStub(LoggerInterface::class);
+        /** @And a logger that expects correlated log() calls and no direct level methods */
+        $logger = $this->createMock(LoggerInterface::class);
 
-        $capturedContext = [];
+        $logger->expects(self::never())->method('info');
+        $logger->expects(self::never())->method('error');
+        $logger->expects(self::exactly(2))
+            ->method('log')
+            ->with(
+                'info',
+                self::anything(),
+                self::callback(function (array $context): bool {
+                    return isset($context['correlation_id'])
+                        && $context['correlation_id'] === 'req-abc-123';
+                })
+            );
 
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
-                if ($message === 'request') {
-                    $capturedContext = $context;
-                }
+        /** @And a middleware configured with the base logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+        /** @Then the correlation ID is present in each log call context (verified by mock expectations) */
+    }
+
+    public function testExchangeWhenSuccessfulThenBothEntriesAreInfo(): void
+    {
+        /** @Given a GET request */
+        $request = new ServerRequest('GET', '/users');
+
+        /** @And a handler that returns a successful response */
+        $handler = new CapturingHandler(response: new Response(200, [], '{"status":"ok"}'));
+
+        /** @And a logger that expects to log request and response */
+        $logger = $this->createMock(LoggerInterface::class);
+
+        $logger->expects(self::exactly(2))
+            ->method('info')
+            ->willReturnCallback(function (string $message, array $context): void {
+                match ($message) {
+                    'request'  => self::assertSame('GET', $context['method']),
+                    'response' => self::assertSame(200, $context['status_code']),
+                    default    => self::fail("Unexpected log message: $message")
+                };
             });
 
         /** @And a middleware configured with the logger */
         $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
 
         /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
+        $actual = $middleware->process($request, $handler);
 
-        /** @Then the context should always contain method and uri */
-        self::assertSame('PUT', $capturedContext['method']);
-        self::assertSame('/orders/42', $capturedContext['uri']);
+        /** @Then the response should be returned unchanged */
+        self::assertSame(200, $actual->getStatusCode());
     }
 
     public function testResponseBodyWhenAtDefaultLimitThenLoggedWhole(): void
@@ -679,12 +586,65 @@ final class LogMiddlewareTest extends TestCase
         );
     }
 
-    public function testDurationIsComputedWithTwoDecimalPlacePrecision(): void
+    public function testCorrelationIdWhenAbsentThenTheBaseLoggerIsUsed(): void
     {
-        /** @Given a clock that advances by 1,267,000 nanoseconds per reading */
-        $clock = new ClockFake(initial: 0, increment: 1_267_000);
+        /** @Given a request without a correlation ID attribute */
+        $request = new ServerRequest('GET', '/health');
 
-        /** @And a GET request */
+        /** @And a handler that returns a successful response */
+        $handler = new CapturingHandler(response: new Response(200));
+
+        /** @And a logger that expects info to be called directly */
+        $logger = $this->createMock(LoggerInterface::class);
+
+        $logger->expects(self::exactly(2))
+            ->method('info')
+            ->willReturnCallback(function (string $message): void {
+                self::assertContains($message, ['request', 'response']);
+            });
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+        /** @Then the base logger should have been used directly (verified by mock expectations) */
+    }
+
+    public function testRequestWhenLoggedThenItsContextHasMethodAndUri(): void
+    {
+        /** @Given a PUT request to a specific URI */
+        $request = new ServerRequest('PUT', '/orders/42');
+
+        /** @And a handler that returns a successful response */
+        $handler = new CapturingHandler(response: new Response(200));
+
+        /** @And a logger that captures the request context */
+        $logger = $this->createStub(LoggerInterface::class);
+
+        $capturedContext = [];
+
+        $logger->method('info')
+            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
+                if ($message === 'request') {
+                    $capturedContext = $context;
+                }
+            });
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+
+        /** @Then the context should always contain method and uri */
+        self::assertSame('PUT', $capturedContext['method']);
+        self::assertSame('/orders/42', $capturedContext['uri']);
+    }
+
+    public function testResponseWhenLoggedThenItsContextHasTheDuration(): void
+    {
+        /** @Given a GET request */
         $request = new ServerRequest('GET', '/health');
 
         /** @And a handler that returns a successful response */
@@ -702,17 +662,30 @@ final class LogMiddlewareTest extends TestCase
                 }
             });
 
-        /** @And a middleware configured with the logger and deterministic clock */
-        $middleware = LogMiddleware::create()
-            ->withClock(clock: $clock)
-            ->withLogger(logger: $logger)
-            ->build();
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
 
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
 
-        /** @Then the duration is 1.27 ms (1,267,000 ns rounded to two decimal places) */
-        self::assertSame(1.27, $capturedContext['duration_ms']);
+        /** @Then the response context should contain a non-negative duration in milliseconds */
+        self::assertArrayHasKey('duration_ms', $capturedContext);
+        self::assertIsFloat($capturedContext['duration_ms']);
+        self::assertGreaterThanOrEqual(0.0, $capturedContext['duration_ms']);
+        self::assertLessThan(60000.0, $capturedContext['duration_ms']);
+    }
+
+    public function testBuildWhenLoggerIsMissingThenLoggerNotConfigured(): void
+    {
+        /** @Given a builder with no logger configured */
+        $builder = LogMiddleware::create();
+
+        /** @Then an exception indicating missing logger configuration is raised */
+        $this->expectException(LoggerNotConfigured::class);
+        $this->expectExceptionMessage('A Logger must be provided to build the LogMiddleware.');
+
+        /** @When attempting to build the middleware */
+        $builder->build();
     }
 
     public function testRequestBodyWhenOverLimitThenTruncatedWithItsSize(): void
@@ -746,30 +719,6 @@ final class LogMiddlewareTest extends TestCase
             ],
             $logger->entries()[0]['context']
         );
-    }
-
-    public function testLogsResponseBodyStreamRemainsReadableAfterLogging(): void
-    {
-        /** @Given a GET request */
-        $request = new ServerRequest('GET', '/users');
-
-        /** @And a handler that returns a response with a JSON body */
-        $bodyContent = '{"id":1}';
-        $handler = new CapturingHandler(
-            response: new Response(200, ['Content-Type' => 'application/json'], $bodyContent)
-        );
-
-        /** @And a logger */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $actual = $middleware->process($request, $handler);
-
-        /** @Then the response body should still be fully readable after logging consumed it */
-        self::assertSame($bodyContent, $actual->getBody()->__toString());
     }
 
     public function testBuildWhenBodyLimitIsNegativeThenBodyLimitOutOfRange(): void
@@ -943,6 +892,42 @@ final class LogMiddlewareTest extends TestCase
         );
     }
 
+    public function testDurationWhenLoggedThenItHasTheDecimalPlacesOfTheClock(): void
+    {
+        /** @Given a clock that advances by 1,267,000 nanoseconds per reading */
+        $clock = new ClockFake(initial: 0, increment: 1_267_000);
+
+        /** @And a GET request */
+        $request = new ServerRequest('GET', '/health');
+
+        /** @And a handler that returns a successful response */
+        $handler = new CapturingHandler(response: new Response(200));
+
+        /** @And a logger that captures the response context */
+        $logger = $this->createStub(LoggerInterface::class);
+
+        $capturedContext = [];
+
+        $logger->method('info')
+            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
+                if ($message === 'response') {
+                    $capturedContext = $context;
+                }
+            });
+
+        /** @And a middleware configured with the logger and deterministic clock */
+        $middleware = LogMiddleware::create()
+            ->withClock(clock: $clock)
+            ->withLogger(logger: $logger)
+            ->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+
+        /** @Then the duration is 1.27 ms (1,267,000 ns rounded to two decimal places) */
+        self::assertSame(1.27, $capturedContext['duration_ms']);
+    }
+
     #[DataProvider('nonErrorStatusDataProvider')]
     public function testFailureOnlyPathWhenResponseSucceedsThenNothingIsLogged(int $statusCode): void
     {
@@ -1003,6 +988,39 @@ final class LogMiddlewareTest extends TestCase
             ],
             $logger->entries()[1]['context']
         );
+    }
+
+    public function testResponseWhenLoggedThenItsContextHasEveryFieldOfTheExchange(): void
+    {
+        /** @Given a PATCH request */
+        $request = new ServerRequest('PATCH', '/items/7');
+
+        /** @And a handler that returns a successful response */
+        $handler = new CapturingHandler(response: new Response(200));
+
+        /** @And a logger that captures the response context */
+        $logger = $this->createStub(LoggerInterface::class);
+
+        $capturedContext = [];
+
+        $logger->method('info')
+            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
+                if ($message === 'response') {
+                    $capturedContext = $context;
+                }
+            });
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, $handler);
+
+        /** @Then the response context should contain all required keys */
+        self::assertSame('PATCH', $capturedContext['method']);
+        self::assertSame('/items/7', $capturedContext['uri']);
+        self::assertSame(200, $capturedContext['status_code']);
+        self::assertArrayHasKey('duration_ms', $capturedContext);
     }
 
     public function testFailureOnlyPathWhenCorrelationIdIsPresentThenEntriesCarryIt(): void
@@ -1262,39 +1280,6 @@ final class LogMiddlewareTest extends TestCase
         self::assertSame(['handled', 'request', 'response'], array_column($logger->entries(), 'message'));
     }
 
-    public function testLogsResponseContextAlwaysContainsMethodUriStatusCodeAndDuration(): void
-    {
-        /** @Given a PATCH request */
-        $request = new ServerRequest('PATCH', '/items/7');
-
-        /** @And a handler that returns a successful response */
-        $handler = new CapturingHandler(response: new Response(200));
-
-        /** @And a logger that captures the response context */
-        $logger = $this->createStub(LoggerInterface::class);
-
-        $capturedContext = [];
-
-        $logger->method('info')
-            ->willReturnCallback(function (string $message, array $context) use (&$capturedContext): void {
-                if ($message === 'response') {
-                    $capturedContext = $context;
-                }
-            });
-
-        /** @And a middleware configured with the logger */
-        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
-
-        /** @When the middleware processes the request */
-        $middleware->process($request, $handler);
-
-        /** @Then the response context should contain all required keys */
-        self::assertSame('PATCH', $capturedContext['method']);
-        self::assertSame('/items/7', $capturedContext['uri']);
-        self::assertSame(200, $capturedContext['status_code']);
-        self::assertArrayHasKey('duration_ms', $capturedContext);
-    }
-
     #[DataProvider('partialMatchDataProvider')]
     public function testFailureOnlyPathsWhenPathOnlyPartiallyMatchesThenExchangeIsLogged(string $path): void
     {
@@ -1327,6 +1312,17 @@ final class LogMiddlewareTest extends TestCase
             'No content'          => [204],
             'Not found'           => [404],
             'Service unavailable' => [503]
+        ];
+    }
+
+    public static function httpMethodDataProvider(): array
+    {
+        return [
+            'Get'    => ['GET'],
+            'Put'    => ['PUT'],
+            'Post'   => ['POST'],
+            'Patch'  => ['PATCH'],
+            'Delete' => ['DELETE']
         ];
     }
 

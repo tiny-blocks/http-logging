@@ -11,12 +11,12 @@ use TinyBlocks\Http\Code;
 use TinyBlocks\Time\MonotonicClock;
 use TinyBlocks\Time\Stopwatch;
 
-final readonly class FailureOnlyLogExchange
+final readonly class FailureOnlyLogExchange implements Exchange
 {
     private function __construct(
         private LoggerInterface $logger,
+        private EntryContent $content,
         private LogRequest $request,
-        private BodyLimit $bodyLimit,
         private Stopwatch $stopwatch
     ) {
     }
@@ -24,13 +24,13 @@ final readonly class FailureOnlyLogExchange
     public static function start(
         MonotonicClock $clock,
         LoggerInterface $logger,
-        ServerRequestInterface $request,
-        BodyLimit $bodyLimit
+        EntryContent $content,
+        ServerRequestInterface $request
     ): FailureOnlyLogExchange {
         return new FailureOnlyLogExchange(
             logger: $logger,
-            request: LogRequest::from(request: $request, bodyLimit: $bodyLimit),
-            bodyLimit: $bodyLimit,
+            content: $content,
+            request: $content->ofRequest(request: $request),
             stopwatch: Stopwatch::start(clock: $clock)
         );
     }
@@ -44,11 +44,10 @@ final readonly class FailureOnlyLogExchange
         $elapsed = $this->stopwatch->elapsed();
         $this->request->writeTo(logger: $this->logger);
 
-        LogResponse::from(
-            target: $this->request->target(),
+        $this->content->ofResponse(
+            shared: $this->request->shared(),
             elapsed: $elapsed,
-            response: $response,
-            bodyLimit: $this->bodyLimit
+            response: $response
         )->writeTo(logger: $this->logger);
     }
 }

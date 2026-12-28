@@ -1,6 +1,6 @@
 {
     "name": "tiny-blocks/http-logging",
-    "description": "PSR-15 middleware that logs HTTP request and response metadata with request duration.",
+    "description": "PSR-15 middleware that logs each HTTP request and its response, with the status, the duration, the query, and the body up to a limit.",
     "license": "MIT",
     "type": "library",
     "keywords": [
@@ -32,7 +32,7 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
-        "tiny-blocks/http": "^8.0",
+        "tiny-blocks/http": "^8.3",
         "tiny-blocks/http-correlation-id": "^2.1",
         "tiny-blocks/time": "^2.7"
     },
@@ -40,8 +40,8 @@
         "ergebnis/composer-normalize": "^2.54",
         "guzzlehttp/psr7": "^3.2",
         "infection/infection": "^0.35",
-        "nyholm/psr7": "^1.8",
-        "phpstan/phpstan": "^2.3",
+        "nyholm/psr7": "^1.8.2",
+        "phpstan/phpstan": "^2.4",
         "phpunit/phpunit": "^13.4",
         "slevomat/coding-standard": "^8.31",
         "slim/http": "^1.4",

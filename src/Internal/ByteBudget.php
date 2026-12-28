@@ -6,13 +6,16 @@ namespace TinyBlocks\Http\Logging\Internal;
 
 final class ByteBudget
 {
+    private const int PROBING_ROUNDS = 8;
+    private const int LEAST_ELEMENT_BYTES = 2;
+
     private function __construct(private int $probing, private int $remaining)
     {
     }
 
     public static function of(int $bytes): ByteBudget
     {
-        return new ByteBudget(probing: $bytes, remaining: $bytes);
+        return new ByteBudget(probing: ($bytes * self::PROBING_ROUNDS), remaining: $bytes);
     }
 
     public function charge(int $bytes): void
@@ -39,7 +42,8 @@ final class ByteBudget
             return false;
         }
 
-        $size = EncodedJson::from(value: $element)->size();
+        $leastSize = is_array($element) ? (count($element, COUNT_RECURSIVE) * self::LEAST_ELEMENT_BYTES) : 0;
+        $size = $this->affords(bytes: $leastSize) ? EncodedJson::from(value: $element)->size() : $leastSize;
 
         if ($this->affords(bytes: $size)) {
             $this->charge(bytes: $size);

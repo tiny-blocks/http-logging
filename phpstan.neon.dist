@@ -9,20 +9,26 @@ parameters:
         # context are arbitrary values, so their iterable value types cannot be expressed there.
         - identifier: missingType.iterableValue
           paths:
+              - src/Internal/AddedFields.php
               - src/Internal/BodyLimit.php
               - src/Internal/CapturedContent.php
               - src/Internal/EncodableFields.php
               - src/Internal/Excerpt.php
+              - src/Internal/LimitedFields.php
               - src/Internal/LoggedBody.php
+              - src/Internal/LoggedQuery.php
               - src/Internal/Notation.php
               - src/Internal/Omission.php
+              - src/Internal/OutgoingRequest.php
               - src/Internal/ParsedBody.php
+              - src/Internal/QueryLimit.php
               - src/Internal/Remnant.php
-              - src/Internal/RequestTarget.php
-        # PHPDoc is prohibited inside src/Internal/; the path lookup keyed by path cannot
-        # carry its value type there.
+              - src/Internal/Severity.php
+              - src/Internal/SharedFields.php
+        # PHPDoc is prohibited inside src/Internal/; the lookups keyed by path cannot carry their
+        # value type there.
         - identifier: missingType.iterableValue
-          path: src/Internal/Paths.php
+          path: src/Internal/RecordedPaths.php
         # json_encode() returns a string for every value under JSON_PARTIAL_OUTPUT_ON_ERROR, which
         # the signature PHPStan knows does not tell.
         - identifier: argument.type

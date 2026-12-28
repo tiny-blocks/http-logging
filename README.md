@@ -10,7 +10,9 @@
     + [Configuring](#configuring)
         - [withLogger](#withlogger)
         - [withBodyLimit](#withbodylimit)
+        - [withQueryLimit](#withquerylimit)
         - [withIgnoredPaths](#withignoredpaths)
+        - [withRequestFields](#withrequestfields)
         - [withFailureOnlyPaths](#withfailureonlypaths)
         - [withClock](#withclock)
         - [Without the builder](#without-the-builder)
@@ -20,6 +22,7 @@
         - [Bodies that are not logged](#bodies-that-are-not-logged)
         - [Sensitive data](#sensitive-data)
         - [Correlation identifier](#correlation-identifier)
+        - [LoggingTransport](#loggingtransport)
 * [FAQ](#faq)
 * [License](#license)
 * [Contributing](#contributing)
@@ -143,6 +146,20 @@ The result is still valid JSON with its field names, so a logger that masks by f
 
 Raises `BodyLimitOutOfRange` when the limit is negative.
 
+#### withQueryLimit
+
+Sets the size, in bytes of JSON, up to which the query is logged whole. It is 2048 when omitted. A longer query is cut
+like a [body](#withbodylimit), and `query_parameters_truncated_from_bytes` has its full size.
+
+```php
+$limited = LogMiddleware::create()->withLogger(logger: $logger)->withQueryLimit(queryLimitInBytes: 32)->build();
+$limited->process(new ServerRequest('GET', '/orders?page=2&search=blue+cotton+shirt'), $handler);
+# info request {"method":"GET","uri":"/orders","query_parameters":{"page":"2","search":"blue …"},
+# "query_parameters_truncated_from_bytes":41}
+```
+
+Raises `QueryLimitOutOfRange` when the limit is negative.
+
 #### withIgnoredPaths
 
 Never logs the given paths, whatever the status. Use it for health checks, which fill the log with entries nobody reads.
@@ -153,6 +170,40 @@ $quiet->process(new ServerRequest('GET', '/health/live'), $handler); # No entry.
 ```
 
 The whole path must be equal, without the query, so `/health` does not match `/health/live`.
+
+#### withRequestFields
+
+Adds fields of your application, such as the tenant or the address of the client, to both entries. They come from a
+`RequestFields`, which receives the request before the handler runs. A field that the entry already has is not replaced.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\NullLogger;
+use TinyBlocks\Http\Logging\LogMiddleware;
+use TinyBlocks\Http\Logging\RequestFields;
+
+final readonly class TenantFields implements RequestFields
+{
+    public function fieldsOf(ServerRequestInterface $request): array
+    {
+        return ['tenant' => $request->getHeaderLine('X-Tenant')];
+    }
+}
+
+# Both entries of a request with the header "X-Tenant: acme" have "tenant":"acme".
+$middleware = LogMiddleware::create()
+    ->withLogger(logger: new NullLogger())
+    ->withRequestFields(requestFields: new TenantFields())
+    ->build();
+```
+
+They have a limit of their own, with the value of [withQueryLimit](#withquerylimit). When they are cut, the entry has
+their full size in `request_fields_truncated_from_bytes`. When reading them fails, it has `request_fields_omitted`
+instead.
 
 #### withFailureOnlyPaths
 
@@ -205,7 +256,8 @@ logger are required, and `TinyBlocks\Time\SystemMonotonicClock` is the clock of 
 $middleware = LogMiddleware::build(clock: new SystemMonotonicClock(), logger: $logger, ignoredPaths: ['/health/live']);
 ```
 
-The other options are `bodyLimit` and `failureOnlyPaths`.
+The other options are `bodyLimit` and `failureOnlyPaths`. The middleware has `withQueryLimit` and `withRequestFields`
+too, and each one returns a copy.
 
 ### Logging
 
@@ -224,22 +276,24 @@ A mistake of the client, such as a wrong password, is a `warning`, so it does no
 
 #### Fields
 
-| Field              | Entry      | Content                                                                       |
-|--------------------|------------|-------------------------------------------------------------------------------|
-| `method`           | Both       | The HTTP method, as it was received.                                          |
-| `uri`              | Both       | The scheme, host, port, and path. Never the user, the password, or the query. |
-| `query_parameters` | Both       | The query by field name. Absent when there is none.                           |
-| `body`             | Both       | The JSON or form fields. Absent when the body is empty or is not one of them. |
-| `status_code`      | `response` | The status code.                                                              |
-| `duration_ms`      | `response` | The time the handler took, in milliseconds.                                   |
+| Field                                   | Entry      | Content                                                                       |
+|-----------------------------------------|------------|-------------------------------------------------------------------------------|
+| `method`                                | Both       | The HTTP method, as it was received.                                          |
+| `uri`                                   | Both       | The scheme, host, port, and path. Never the user, the password, or the query. |
+| `query_parameters`                      | Both       | The query by field name. Absent when there is none.                           |
+| `query_parameters_truncated_from_bytes` | Both       | The full size of a query that was cut.                                        |
+| `query_parameters_omitted`              | Both       | `unreadable`, when reading the query failed.                                  |
+| `body`                                  | Both       | The JSON or form fields. Absent when the body is empty or is not one of them. |
+| `status_code`                           | `response` | The status code.                                                              |
+| `duration_ms`                           | `response` | The time the handler took, in milliseconds.                                   |
 
 A number that JSON cannot represent, such as `1e999`, is logged as the text `INF`. An integer too large for PHP is
 logged as text with every digit.
 
 #### Bodies that are not logged
 
-A body is read only when that is safe and cheap. Otherwise, the entry has the reason in `body_omitted`, and the size in
-`body_bytes` when it is known.
+A body is read only when that is safe and cheap. When it is left out, the entry has the reason in `body_omitted`, and
+the size in `body_bytes` when it is known.
 
 ```php
 $request = new ServerRequest('POST', '/reports', ['Content-Type' => 'text/csv'], 'id,total');
@@ -252,6 +306,7 @@ $middleware->process($request, $handler);
 | `not_seekable` | The body can be read only once, so it is left for the application.                    |
 | `content_type` | The declared content type is not JSON, a form, or plain text.                         |
 | `too_large`    | The body is longer than 262144 bytes, or than the body limit when that one is larger. |
+| `no_fields`    | The body was read and has no fields, as in plain text or broken JSON.                 |
 | `unreadable`   | Reading or encoding the body failed.                                                  |
 
 When the framework already parsed the fields of the request, as with a multipart form, they are logged in `body`
@@ -282,6 +337,46 @@ Both entries have the identifier of the request in `correlation_id` when `Correl
 middleware. It comes from [tiny-blocks/http-correlation-id](https://github.com/tiny-blocks/http-correlation-id), which
 is installed with this library, and there is nothing else to configure.
 
+#### LoggingTransport
+
+Logs each request that the client of [tiny-blocks/http](https://github.com/tiny-blocks/http) sends, in one entry written
+after it. The levels are the same as for a [response](#levels), and a request that fails is an `error`, with `message`
+and `exception` in place of `status_code`.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Psr\Log\AbstractLogger;
+use TinyBlocks\Http\Client\Request;
+use TinyBlocks\Http\Client\Response;
+use TinyBlocks\Http\Client\Transports\InMemoryTransport;
+use TinyBlocks\Http\Code;
+use TinyBlocks\Http\Http;
+use TinyBlocks\Http\Logging\LoggingTransport;
+use TinyBlocks\Time\SystemMonotonicClock;
+
+$logger = new class extends AbstractLogger {
+    public function log(mixed $level, string|Stringable $message, array $context = []): void
+    {
+        echo $level, ' ', $message, ' ', json_encode($context, JSON_UNESCAPED_SLASHES), PHP_EOL;
+    }
+};
+
+# Use a NetworkTransport here to send the requests.
+$transport = InMemoryTransport::with(responses: [Response::with(code: Code::PAYMENT_REQUIRED)]);
+$logging = LoggingTransport::from(clock: new SystemMonotonicClock(), logger: $logger, transport: $transport);
+
+$http = Http::with(baseUrl: 'https://api.example.com/v1', transport: $logging);
+$http->send(request: Request::post(url: '/charges?token=abc', body: ['amount' => 1000]));
+# warning outgoing_request {"method":"POST","host":"api.example.com","path":"/v1/charges",
+# "status_code":402,"duration_ms":0.002}
+```
+
+The query, the headers, and the bodies are never in the entry. **The path is, so do not use it for an address whose path
+is a secret**, such as a webhook with a token.
+
 ## FAQ
 
 ### 01. Can a problem in the log break a request?
@@ -289,11 +384,11 @@ is installed with this library, and there is nothing else to configure.
 No. An error raised while an entry is prepared or written is discarded, and the response of the handler is returned.
 At most the entries of that request are lost, with no sign of it, so watch the logger itself.
 
-### 02. Which body limit is safe?
+### 02. Which limits are safe?
 
 Check the longest line that your log driver accepts. Docker's `awslogs` driver, for example, splits lines above 16 KB,
-and the pieces are not valid JSON. The default of 2048 bytes leaves room for the other fields, even with a logger that
-escapes every character outside ASCII, which can triple the size of a body.
+and the pieces are not valid JSON. The defaults of 2048 bytes for the body and for the query leave room for the other
+fields, even with a logger that escapes every character outside ASCII, which can triple their size.
 
 ## License
 

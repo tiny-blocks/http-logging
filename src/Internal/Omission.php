@@ -8,6 +8,7 @@ use Psr\Http\Message\StreamInterface;
 
 enum Omission: string
 {
+    case NO_FIELDS = 'no_fields';
     case TOO_LARGE = 'too_large';
     case UNREADABLE = 'unreadable';
     case CONTENT_TYPE = 'content_type';
@@ -26,9 +27,11 @@ enum Omission: string
         };
     }
 
-    public function toContext(): array
+    public function toContext(string $name): array
     {
-        return ['body_omitted' => $this->value];
+        $template = '%s_omitted';
+
+        return [sprintf($template, $name) => $this->value];
     }
 
     public function isTooLarge(): bool
@@ -36,8 +39,12 @@ enum Omission: string
         return $this === Omission::TOO_LARGE;
     }
 
-    public function toContextWithSize(?int $size): array
+    public function toContextWithSize(string $name, ?int $size): array
     {
-        return empty($size) ? $this->toContext() : [...$this->toContext(), 'body_bytes' => $size];
+        $template = '%s_bytes';
+
+        return empty($size)
+            ? $this->toContext(name: $name)
+            : [...$this->toContext(name: $name), sprintf($template, $name) => $size];
     }
 }

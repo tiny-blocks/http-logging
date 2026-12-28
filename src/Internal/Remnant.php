@@ -28,7 +28,8 @@ final readonly class Remnant
         }
 
         $bytes = ($available - self::ELLIPSIS_BYTES);
-        $text = EncodedJson::from(value: mb_strcut($element, 0, $bytes, 'UTF-8'))->textWithin(bytes: $bytes);
+        $prefix = TextPrefix::upTo(text: $element, bytes: $bytes)->toString();
+        $text = EncodedJson::from(value: $prefix)->textWithin(bytes: $bytes);
         $template = '"%s…"';
 
         return new Remnant(elements: [

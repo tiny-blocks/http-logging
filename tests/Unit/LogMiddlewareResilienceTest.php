@@ -137,12 +137,11 @@ final class LogMiddlewareResilienceTest extends TestCase
         /** @When the middleware processes the request */
         $middleware->process($request, new CapturingHandler());
 
-        /** @Then the request entry carries an excerpt and the size of the body with the text */
+        /** @Then the request entry carries no part of the body and its size with the text */
         self::assertSame(
             [
                 'method'                    => 'POST',
                 'uri'                       => '/orders',
-                'body'                      => [],
                 'body_truncated_from_bytes' => 15
             ],
             $logger->entries()[0]['context']

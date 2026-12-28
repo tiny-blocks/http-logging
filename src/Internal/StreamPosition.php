@@ -9,13 +9,13 @@ use Psr\Http\Message\StreamInterface;
 
 final readonly class StreamPosition
 {
-    private function __construct(private int $offset, private StreamInterface $stream)
+    private function __construct(private ?int $offset, private StreamInterface $stream)
     {
     }
 
     public static function of(StreamInterface $stream): StreamPosition
     {
-        return new StreamPosition(offset: $stream->tell(), stream: $stream);
+        return new StreamPosition(offset: $stream->isSeekable() ? $stream->tell() : null, stream: $stream);
     }
 
     /**
@@ -28,7 +28,9 @@ final readonly class StreamPosition
         try {
             return $reading();
         } finally {
-            $this->stream->seek($this->offset);
+            if (!is_null($this->offset)) {
+                $this->stream->seek($this->offset);
+            }
         }
     }
 }
