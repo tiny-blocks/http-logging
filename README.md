@@ -23,6 +23,7 @@
         - [Sensitive data](#sensitive-data)
         - [Correlation identifier](#correlation-identifier)
         - [LoggingTransport](#loggingtransport)
+        - [RetryLogger](#retrylogger)
 * [FAQ](#faq)
 * [License](#license)
 * [Contributing](#contributing)
@@ -378,6 +379,57 @@ $http->send(request: Request::post(url: '/charges?token=abc', body: ['amount' =>
 
 The query, the headers, and the bodies are never in the entry. **The path is, so do not use it for an address whose path
 is a secret**, such as a webhook with a token.
+
+The attempts of a client that retries are one entry. To log each attempt, use [RetryLogger](#retrylogger).
+
+#### RetryLogger
+
+Logs each failed attempt of the `RetryingClient` of [tiny-blocks/http](https://github.com/tiny-blocks/http), the last one
+included. It is a `RetryListener`, so give it to `withListener`. This example uses the Guzzle client, which is not
+installed with this library.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\HandlerStack;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use Psr\Log\AbstractLogger;
+use TinyBlocks\Http\Client\Resilience\RetryingClient;
+use TinyBlocks\Http\Logging\RetryLogger;
+
+$logger = new class extends AbstractLogger {
+    public function log(mixed $level, string|Stringable $message, array $context = []): void
+    {
+        echo $level, ' ', $message, ' ', json_encode($context, JSON_UNESCAPED_SLASHES), PHP_EOL;
+    }
+};
+
+# Stands for a server that fails once. Remove the handler to send the requests.
+$handler = HandlerStack::create(handler: new MockHandler(queue: [new Response(503), new Response(200)]));
+
+$retrying = RetryingClient::create()
+    ->withClient(client: new Client(config: ['handler' => $handler, 'http_errors' => false]))
+    ->withListener(listener: RetryLogger::from(logger: $logger))
+    ->build();
+
+$retrying->sendRequest(new Request('GET', 'https://api.example.com/charges?token=abc'));
+# warning outgoing_attempt_failed {"host":"api.example.com","method":"GET","attempt":1,"outcome":"5xx"}
+```
+
+| Field     | Content                                                                   |
+|-----------|---------------------------------------------------------------------------|
+| `host`    | The host of the request.                                                  |
+| `method`  | The HTTP method.                                                          |
+| `attempt` | The number of the attempt that failed, from 1.                            |
+| `outcome` | `timeout`, `5xx`, or `connection_reset`, the value of an `AttemptOutcome`. |
+
+The level is always `warning`. The path, the query, the headers, and the bodies are never in the entry. A 4xx other than
+408 is an answer about the request and has no entry, even when it is a 429 that is retried.
 
 ## FAQ
 
