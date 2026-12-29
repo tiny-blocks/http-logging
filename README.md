@@ -2,8 +2,6 @@
 
 [![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/tiny-blocks/http-logging/blob/main/LICENSE)
 
-Documentation: [tiny-blocks.github.io/http-logging](https://tiny-blocks.github.io/http-logging/)
-
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
@@ -36,6 +34,8 @@ time the handler took. It never changes a message, and a failure of the logger n
 
 It does not mask passwords, tokens, or personal data. Use it with a logger that does, such as
 [tiny-blocks/logger](https://github.com/tiny-blocks/logger).
+
+Documentation: [tiny-blocks.github.io/http-logging](https://tiny-blocks.github.io/http-logging/)
 
 ## Installation
 
