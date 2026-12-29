@@ -18,7 +18,7 @@ final readonly class LoggedBody
     public static function ofRequest(ServerRequestInterface $request, BodyLimit $bodyLimit): LoggedBody
     {
         $context = Observation::of(observe: static function () use ($request, $bodyLimit): array {
-            $content = CapturedContent::from(ceiling: $bodyLimit->readCeiling(), message: $request);
+            $content = CapturedContent::fromRequest(ceiling: $bodyLimit->readCeiling(), request: $request);
             $fields = ($content->fromJson() ?? $content->fromForm(request: $request));
 
             return is_null($fields)
@@ -32,7 +32,7 @@ final readonly class LoggedBody
     public static function ofResponse(ResponseInterface $response, BodyLimit $bodyLimit): LoggedBody
     {
         $context = Observation::of(observe: static function () use ($response, $bodyLimit): array {
-            $content = CapturedContent::from(ceiling: $bodyLimit->readCeiling(), message: $response);
+            $content = CapturedContent::fromResponse(ceiling: $bodyLimit->readCeiling(), response: $response);
             $fields = $content->fromJson();
 
             return is_null($fields)

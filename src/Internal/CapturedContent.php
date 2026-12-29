@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\Logging\Internal;
 
+use Closure;
 use Psr\Http\Message\MessageInterface;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Message\StreamInterface;
 
 final readonly class CapturedContent
 {
@@ -20,23 +23,50 @@ final readonly class CapturedContent
     ) {
     }
 
-    public static function from(int $ceiling, MessageInterface $message): CapturedContent
-    {
+    /**
+     * @param Closure(StreamInterface): StreamText $reading
+     */
+    private static function from(
+        ?int $size,
+        int $ceiling,
+        MessageInterface $message,
+        Closure $reading
+    ): CapturedContent {
         $stream = $message->getBody();
         $mediaType = MediaType::of(message: $message);
-        $omission = Omission::tryFromStream(stream: $stream, ceiling: $ceiling, mediaType: $mediaType);
-        $text = is_null($omission) ? StreamPrefix::upToOneByteOver(stream: $stream, ceiling: $ceiling)->toString() : '';
+        $omission = Omission::tryFromStream(size: $size, stream: $stream, ceiling: $ceiling, mediaType: $mediaType);
+        $text = is_null($omission) ? $reading($stream)->toString() : '';
 
         if (strlen($text) > $ceiling) {
             $text = '';
             $omission = Omission::TOO_LARGE;
         }
 
-        return new CapturedContent(
-            size: $stream->getSize(),
-            text: $text,
-            omission: $omission,
-            mediaType: $mediaType
+        return new CapturedContent(size: $size, text: $text, omission: $omission, mediaType: $mediaType);
+    }
+
+    public static function fromRequest(int $ceiling, ServerRequestInterface $request): CapturedContent
+    {
+        $length = filter_var($request->getHeaderLine('Content-Length'), FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
+
+        return self::from(
+            size: ($request->getBody()->getSize() ?? $length),
+            ceiling: $ceiling,
+            message: $request,
+            reading: static fn(StreamInterface $stream): StreamText => StreamText::whole(stream: $stream)
+        );
+    }
+
+    public static function fromResponse(int $ceiling, ResponseInterface $response): CapturedContent
+    {
+        return self::from(
+            size: $response->getBody()->getSize(),
+            ceiling: $ceiling,
+            message: $response,
+            reading: static fn(StreamInterface $stream): StreamText => StreamText::upToOneByteOver(
+                stream: $stream,
+                ceiling: $ceiling
+            )
         );
     }
 

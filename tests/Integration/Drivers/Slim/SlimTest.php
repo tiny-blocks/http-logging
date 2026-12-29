@@ -10,6 +10,7 @@ use Slim\Http\ServerRequest;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Factory\StreamFactory;
 use Slim\Psr7\Factory\UriFactory;
+use Slim\Psr7\Stream;
 use Test\TinyBlocks\Http\Logging\Unit\CapturingHandler;
 use Test\TinyBlocks\Http\Logging\Unit\CapturingLogger;
 use TinyBlocks\Http\Logging\LogMiddleware;
@@ -80,6 +81,37 @@ final class SlimTest extends TestCase
 
         /** @And the body is still at its third byte */
         self::assertSame(3, $request->getBody()->tell());
+    }
+
+    public function testRequestWhenItsBodyWasReadBeforeThenTheHandlerReceivesItOnce(): void
+    {
+        /** @Given a body that keeps a copy of what is read, as Slim creates it from php://input */
+        $body = new Stream(fopen('data://text/plain,{"id":1}', 'r'), new Stream(fopen('php://temp', 'wb+')));
+
+        /** @And a request with that body, whose fields the framework already parsed */
+        $request = new ServerRequestFactory()
+            ->createServerRequest('POST', '/orders')
+            ->withHeader('Content-Type', 'application/json')
+            ->withBody($body)
+            ->withParsedBody(json_decode((string) $body, true));
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the body has its content once */
+        self::assertSame('{"id":1}', (string) $request->getBody());
+
+        /** @And the request entry has its fields */
+        self::assertSame(
+            ['method' => 'POST', 'uri' => '/orders', 'body' => ['id' => 1]],
+            $logger->entries()[0]['context']
+        );
     }
 
     public function testDecoratedRequestWhenItsBodyIsAPipeThenThePipeIsLeftUntouched(): void

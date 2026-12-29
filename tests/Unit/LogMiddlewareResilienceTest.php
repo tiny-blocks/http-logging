@@ -65,7 +65,8 @@ final class LogMiddlewareResilienceTest extends TestCase
     {
         /** @Given a stream that fails when it is read */
         $stream = FnStream::decorate(Utils::streamFor('{"id":1}'), [
-            'read' => static fn(int $length): string => throw new RuntimeException(message: 'Unable to read.')
+            'read'        => static fn(int $length): string => throw new RuntimeException(message: 'Unable to read.'),
+            'getContents' => static fn(): string => throw new RuntimeException(message: 'Unable to read.')
         ]);
 
         /** @And that stream at its third byte */
