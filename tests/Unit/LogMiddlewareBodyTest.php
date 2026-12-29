@@ -110,6 +110,34 @@ final class LogMiddlewareBodyTest extends TestCase
         self::assertSame('{"id":1}', $actual->getBody()->getContents());
     }
 
+    /**
+     * @param array<string, string> $headers
+     */
+    #[DataProvider('unknownSizeDataProvider')]
+    public function testRequestBodyWhenItsSizeIsUnknownThenReadAtOnce(
+        array $headers,
+        string $content,
+        array $expected
+    ): void {
+        /** @Given a body with the content of the data set that does not tell its size */
+        $body = new StreamSpy(stream: Utils::streamFor($content));
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes a request with that body */
+        $middleware->process(new ServerRequest('POST', '/orders', $headers, $body), new CapturingHandler());
+
+        /** @Then the request entry is the one of the data set */
+        self::assertSame(['method' => 'POST', 'uri' => '/orders', ...$expected], $logger->entries()[0]['context']);
+
+        /** @And the body was never read in parts, which a body that keeps a copy of itself would duplicate */
+        self::assertSame([], $body->requestedLengths());
+    }
+
     #[DataProvider('formDataProvider')]
     public function testRequestBodyWhenItIsAFormThenItsFieldsAreLogged(
         string $content,
@@ -470,6 +498,27 @@ final class LogMiddlewareBodyTest extends TestCase
         self::assertSame(['note' => 'ab�cdefg…'], $logger->entries()[0]['context']['body']);
     }
 
+    public function testRequestBodyWhenItsSizeIsKnownThenTheDeclaredLengthIsIgnored(): void
+    {
+        /** @Given a request with a body of 8 bytes that declares 262145, one more than is read */
+        $request = new ServerRequest('POST', '/orders', ['Content-Length' => '262145'], '{"id":1}');
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry has the body */
+        self::assertSame(
+            ['method' => 'POST', 'uri' => '/orders', 'body' => ['id' => 1]],
+            $logger->entries()[0]['context']
+        );
+    }
+
     public function testResponseBodyWhenAnIntegerDoesNotFitThenLoggedWithEveryDigit(): void
     {
         /** @Given a handler that returns an identifier larger than an integer can hold */
@@ -656,6 +705,33 @@ final class LogMiddlewareBodyTest extends TestCase
         );
     }
 
+    public function testRequestBodyWhenItsDeclaredLengthIsOverTheReadCeilingThenNeverRead(): void
+    {
+        /** @Given a body that does not tell its size and fails when it is read */
+        $body = FnStream::decorate(Utils::streamFor('{"id":1}'), [
+            'getSize'     => static fn(): ?int => null,
+            'getContents' => static fn(): string => throw new RuntimeException(message: 'Unable to read.')
+        ]);
+
+        /** @And a request that declares a body of 262145 bytes, one more than is read */
+        $request = new ServerRequest('POST', '/orders', ['Content-Length' => '262145'], $body);
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware configured with the logger */
+        $middleware = LogMiddleware::create()->withLogger(logger: $logger)->build();
+
+        /** @When the middleware processes the request */
+        $middleware->process($request, new CapturingHandler());
+
+        /** @Then the request entry carries the declared size and the reason of the absence of the body */
+        self::assertSame(
+            ['method' => 'POST', 'uri' => '/orders', 'body_omitted' => 'too_large', 'body_bytes' => 262145],
+            $logger->entries()[0]['context']
+        );
+    }
+
     #[DataProvider('nestedNoteDataProvider')]
     public function testRequestBodyWhenDeeplyNestedThenItsContentIsNotMeasuredAtEveryLevel(
         int $letters,
@@ -775,6 +851,32 @@ final class LogMiddlewareBodyTest extends TestCase
         return [
             'Second level spends the 320 bytes'  => ['letters' => 306, 'measurements' => 3],
             'Second level leaves one byte of it' => ['letters' => 305, 'measurements' => 4]
+        ];
+    }
+
+    public static function unknownSizeDataProvider(): array
+    {
+        return [
+            'Small'                           => [
+                'headers'  => [],
+                'content'  => '{"id":1}',
+                'expected' => ['body' => ['id' => 1]]
+            ],
+            'Over the read ceiling'           => [
+                'headers'  => [],
+                'content'  => (string) json_encode(['text' => str_repeat('a', 262134)]),
+                'expected' => ['body_omitted' => 'too_large']
+            ],
+            'Declared length'                 => [
+                'headers'  => ['Content-Length' => '8'],
+                'content'  => '{"id":1}',
+                'expected' => ['body' => ['id' => 1]]
+            ],
+            'Declared length is not a number' => [
+                'headers'  => ['Content-Length' => 'eight'],
+                'content'  => '{"id":1}',
+                'expected' => ['body' => ['id' => 1]]
+            ]
         ];
     }
 

@@ -14,10 +14,12 @@ enum Omission: string
     case CONTENT_TYPE = 'content_type';
     case NOT_SEEKABLE = 'not_seekable';
 
-    public static function tryFromStream(StreamInterface $stream, int $ceiling, MediaType $mediaType): ?Omission
-    {
-        $size = $stream->getSize();
-
+    public static function tryFromStream(
+        ?int $size,
+        StreamInterface $stream,
+        int $ceiling,
+        MediaType $mediaType
+    ): ?Omission {
         return match (true) {
             !$stream->isSeekable()    => self::NOT_SEEKABLE,
             $size === 0               => null,

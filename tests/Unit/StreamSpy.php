@@ -29,6 +29,11 @@ final class StreamSpy implements StreamInterface
         return null;
     }
 
+    public function getContents(): string
+    {
+        return $this->stream->getContents();
+    }
+
     public function requestedLengths(): array
     {
         return $this->requestedLengths;
