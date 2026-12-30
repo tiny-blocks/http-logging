@@ -114,7 +114,7 @@ final class LogMiddlewareBuilder
     /**
      * Sets the largest query logged whole and returns the builder.
      *
-     * <p>The size is measured and a longer query is cut as {@see LogMiddlewareBuilder::withBodyLimit()} does with a
+     * <p>The size is measured, and a longer query is cut as {@see LogMiddlewareBuilder::withBodyLimit()} does with a
      * body, together with <code>query_parameters_truncated_from_bytes</code>, the size of the whole query. Without
      * this call the limit is 2048 bytes. A limit of zero logs the size of every query and none of its content.</p>
      *
