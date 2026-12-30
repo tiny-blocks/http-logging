@@ -7,7 +7,7 @@ namespace TinyBlocks\Http\Logging\Internal;
 use Psr\Log\LoggerInterface;
 use TinyBlocks\Http\Client\Request;
 use TinyBlocks\Http\Client\Response;
-use TinyBlocks\Http\Exceptions\HttpException;
+use TinyBlocks\Http\Exceptions\HttpFailure;
 use TinyBlocks\Time\MonotonicClock;
 use TinyBlocks\Time\Stopwatch;
 
@@ -34,7 +34,7 @@ final readonly class OutgoingRequest
         );
     }
 
-    public function fail(HttpException $exception): void
+    public function fail(HttpFailure $exception): void
     {
         Severity::ERROR->write(
             logger: $this->logger,

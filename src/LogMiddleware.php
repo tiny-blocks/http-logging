@@ -49,9 +49,9 @@ final readonly class LogMiddleware implements MiddlewareInterface
      * present in both lists is never logged.</p>
      *
      * <p>A request or response body whose JSON encoding is longer than the body limit is logged as an excerpt that
-     * fits within the limit, together with <code>body_truncated_from_bytes</code>, the size of the whole body. The
-     * excerpt is still a JSON object or array and keeps its field names, so a logger that redacts fields by name
-     * keeps redacting them.</p>
+     * fits within the limit, together with <code>body_truncated_from_bytes</code>, the size of the body as it was
+     * received. The excerpt is still a JSON object or array and keeps its field names, so a logger that redacts fields
+     * by name keeps redacting them.</p>
      *
      * <p>A body that is not seekable, whose declared content type is not JSON, a form, or plain text, or whose raw
      * content is longer than 262144 bytes (or than the body limit when that is larger) is not read. The entry then has

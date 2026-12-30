@@ -1404,19 +1404,19 @@ final class LogMiddlewareTest extends TestCase
                 'limit'   => 18,
                 'body'    => ['text' => 'aaéaaaa'],
                 'excerpt' => ['text' => 'aaé…'],
-                'bytes'   => 19
+                'bytes'   => 23
             ],
             'Two-byte character left out whole'             => [
                 'limit'   => 17,
                 'body'    => ['text' => 'aaéaaaa'],
                 'excerpt' => ['text' => 'aa…'],
-                'bytes'   => 19
+                'bytes'   => 23
             ],
             'Four-byte character left out whole'            => [
                 'limit'   => 19,
                 'body'    => ['text' => 'ab😀cdef'],
                 'excerpt' => ['text' => 'ab…'],
-                'bytes'   => 21
+                'bytes'   => 29
             ],
             'Escaped characters counted at encoded size'    => [
                 'limit'   => 18,
@@ -1452,7 +1452,7 @@ final class LogMiddlewareTest extends TestCase
                 'limit'   => 18,
                 'body'    => ['text' => '"aébcdef'],
                 'excerpt' => ['text' => '"a…'],
-                'bytes'   => 21
+                'bytes'   => 25
             ],
             'Long run of backslashes cut at an odd one'     => [
                 'limit'   => 60017,

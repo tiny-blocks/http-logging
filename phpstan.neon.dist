@@ -14,6 +14,7 @@ parameters:
               - src/Internal/CapturedContent.php
               - src/Internal/EncodableFields.php
               - src/Internal/Excerpt.php
+              - src/Internal/JsonText.php
               - src/Internal/LimitedFields.php
               - src/Internal/LoggedBody.php
               - src/Internal/LoggedQuery.php

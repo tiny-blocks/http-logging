@@ -498,6 +498,35 @@ final class LogMiddlewareBodyTest extends TestCase
         self::assertSame(['note' => 'ab�cdefg…'], $logger->entries()[0]['context']['body']);
     }
 
+    #[DataProvider('beginningDataProvider')]
+    public function testResponseBodyWhenLongAndNotCompleteThenItsBeginningIsLogged(
+        int $limit,
+        string $content,
+        array $expected
+    ): void {
+        /** @Given a handler that returns JSON that never ends, longer than what is needed to fill the limit */
+        $handler = new CapturingHandler(response: new Response(200, [], $content));
+
+        /** @And a logger that captures every entry */
+        $logger = new CapturingLogger();
+
+        /** @And a middleware with a deterministic clock and the body limit of the data set */
+        $middleware = LogMiddleware::create()
+            ->withClock(clock: new ClockFake(initial: 0, increment: 2_000_000))
+            ->withLogger(logger: $logger)
+            ->withBodyLimit(bytes: $limit)
+            ->build();
+
+        /** @When the middleware processes a request */
+        $middleware->process(new ServerRequest('GET', '/reports/1'), $handler);
+
+        /** @Then the response entry carries the beginning that the data set tells */
+        self::assertSame(
+            ['method' => 'GET', 'uri' => '/reports/1', 'status_code' => 200, 'duration_ms' => 2.0, ...$expected],
+            $logger->entries()[1]['context']
+        );
+    }
+
     public function testRequestBodyWhenItsSizeIsKnownThenTheDeclaredLengthIsIgnored(): void
     {
         /** @Given a request with a body of 8 bytes that declares 262145, one more than is read */
@@ -826,13 +855,13 @@ final class LogMiddlewareBodyTest extends TestCase
     public static function nestingDataProvider(): array
     {
         return [
-            'Deepest body that is decoded' => [
+            'Deepest body that is decoded whole' => [
                 'levels'   => 499,
                 'expected' => ['body' => [[[]]], 'body_truncated_from_bytes' => 998]
             ],
-            'One level deeper'             => [
+            'One level deeper'                   => [
                 'levels'   => 500,
-                'expected' => ['body_omitted' => 'no_fields', 'body_bytes' => 1000]
+                'expected' => ['body' => [[[]]], 'body_truncated_from_bytes' => 1000]
             ]
         ];
     }
@@ -843,6 +872,58 @@ final class LogMiddlewareBodyTest extends TestCase
             'Beginning' => [0],
             'Middle'    => [3],
             'End'       => [8]
+        ];
+    }
+
+    public static function beginningDataProvider(): array
+    {
+        return [
+            'Read whole, so it is not JSON'     => [
+                'limit'    => 6,
+                'content'  => implode('', ['[1', str_repeat(',1', 37)]),
+                'expected' => ['body_omitted' => 'no_fields', 'body_bytes' => 76]
+            ],
+            'One byte longer than what is read' => [
+                'limit'    => 6,
+                'content'  => implode('', ['[11', str_repeat(',1', 37)]),
+                'expected' => ['body' => [11, 1], 'body_truncated_from_bytes' => 77]
+            ],
+            'Closed objects and lists'          => [
+                'limit'    => 40,
+                'content'  => implode('', ['{"a":{"b":[1,{"c":2}],"d":3},"e":[[4],5', str_repeat(',6', 100)]),
+                'expected' => [
+                    'body'                      => ['a' => ['b' => [1, ['c' => 2]], 'd' => 3], 'e' => [[4]]],
+                    'body_truncated_from_bytes' => 239
+                ]
+            ],
+            'Punctuation inside a text'         => [
+                'limit'    => 40,
+                'content'  => implode('', ['{"a":"]},{[\\"","b":["\\\\",{"c":"}\n"}],"d":[3', str_repeat(',4', 100)]),
+                'expected' => [
+                    'body'                      => ['a' => ']},{["', 'b' => ['\\', ['c' => "}\n"]]],
+                    'body_truncated_from_bytes' => 244
+                ]
+            ],
+            'End inside a text'                 => [
+                'limit'    => 6,
+                'content'  => implode('', ['[1,22,33,"', str_repeat('{,', 100)]),
+                'expected' => ['body' => [1, 22], 'body_truncated_from_bytes' => 210]
+            ],
+            'End after a backslash'             => [
+                'limit'    => 6,
+                'content'  => implode('', ['[1,22,33,"', str_repeat('{', 65), '\\"', str_repeat(',', 20)]),
+                'expected' => ['body' => [1, 22], 'body_truncated_from_bytes' => 97]
+            ],
+            'End inside the first field'        => [
+                'limit'    => 19,
+                'content'  => implode('', ['{"a":1234567,"b":{"', str_repeat('k', 200)]),
+                'expected' => ['body' => ['a' => 1234567], 'body_truncated_from_bytes' => 219]
+            ],
+            'Limit of zero'                     => [
+                'limit'    => 0,
+                'content'  => implode('', ['[1', str_repeat(',1', 100)]),
+                'expected' => ['body_truncated_from_bytes' => 202]
+            ]
         ];
     }
 

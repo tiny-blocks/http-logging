@@ -93,11 +93,11 @@ final class LogMiddlewareBuilder
      *
      * <p>The size of a body is the length in bytes of its JSON encoding, written the way a JSON logger writes it
      * (unescaped slashes and unescaped UTF-8). A body within the limit is logged whole. A longer body is logged as an
-     * excerpt that fits within the limit, together with <code>body_truncated_from_bytes</code>, the size of the whole
-     * body. The excerpt is the body read in document order up to the limit: it stays a JSON object or array with its
-     * field names, a string cut short ends in <code>…</code> on a whole UTF-8 character, and the fields past the
-     * limit are left out. Without this call the limit is 2048 bytes. A limit of zero logs the size of every body and
-     * none of its content.</p>
+     * excerpt that fits within the limit, together with <code>body_truncated_from_bytes</code>, the size of the body as
+     * it was received. The excerpt is the body read in document order up to the limit: it stays a JSON object or array
+     * with its field names, a string cut short ends in <code>…</code> on a whole UTF-8 character, and the fields past
+     * the limit are left out. Without this call the limit is 2048 bytes. A limit of zero logs the size of every body
+     * and none of its content.</p>
      *
      * <p>A raw body longer than 262144 bytes, or than this limit when that is larger, is not read. The entry then has
      * <code>body_omitted</code> in place of the body.</p>

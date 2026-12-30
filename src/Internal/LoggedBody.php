@@ -19,11 +19,12 @@ final readonly class LoggedBody
     {
         $context = Observation::of(observe: static function () use ($request, $bodyLimit): array {
             $content = CapturedContent::fromRequest(ceiling: $bodyLimit->readCeiling(), request: $request);
-            $fields = ($content->fromJson() ?? $content->fromForm(request: $request));
+            $fields = (
+                $content->fromJson(bodyLimit: $bodyLimit)
+                ?? $content->fromForm(request: $request, bodyLimit: $bodyLimit)
+            );
 
-            return is_null($fields)
-                ? $content->omissionContext(name: self::NAME)
-                : $bodyLimit->appliedTo(fields: $fields)->toContext(name: self::NAME);
+            return ($fields?->toContext(name: self::NAME) ?? $content->omissionContext(name: self::NAME));
         })->outcomeOr(fallback: Omission::UNREADABLE->toContext(name: self::NAME));
 
         return new LoggedBody(context: $context);
@@ -33,11 +34,9 @@ final readonly class LoggedBody
     {
         $context = Observation::of(observe: static function () use ($response, $bodyLimit): array {
             $content = CapturedContent::fromResponse(ceiling: $bodyLimit->readCeiling(), response: $response);
-            $fields = $content->fromJson();
+            $fields = $content->fromJson(bodyLimit: $bodyLimit);
 
-            return is_null($fields)
-                ? $content->omissionContext(name: self::NAME)
-                : $bodyLimit->appliedTo(fields: $fields)->toContext(name: self::NAME);
+            return ($fields?->toContext(name: self::NAME) ?? $content->omissionContext(name: self::NAME));
         })->outcomeOr(fallback: Omission::UNREADABLE->toContext(name: self::NAME));
 
         return new LoggedBody(context: $context);

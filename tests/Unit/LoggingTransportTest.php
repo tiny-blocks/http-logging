@@ -166,9 +166,9 @@ final class LoggingTransportTest extends TestCase
         self::assertSame([], $body->requestedLengths());
     }
 
-    public function testSendWhenTheFailureIsNotAnHttpExceptionThenNothingIsLogged(): void
+    public function testSendWhenTheFailureIsNotAnHttpFailureThenNothingIsLogged(): void
     {
-        /** @Given a failure that is not an HttpException and has the complete URL in its message */
+        /** @Given a failure that is not an HttpFailure and has the complete URL in its message */
         $failure = new RuntimeException(message: 'https://user:secret@api.example.com/charges?token=abc');
 
         /** @And a logger that captures every entry */
