@@ -10,6 +10,13 @@ final readonly class LimitedFields
     {
     }
 
+    public static function ofBody(int $size, int $bytes, array $elements): LimitedFields
+    {
+        $limited = LimitedFields::within(bytes: $bytes, elements: $elements);
+
+        return $limited->isCut() ? new LimitedFields(elements: $limited->elements, sizeBeforeCut: $size) : $limited;
+    }
+
     public static function within(int $bytes, array $elements): LimitedFields
     {
         if (empty($elements)) {
@@ -26,6 +33,11 @@ final readonly class LimitedFields
         $excerpt = Excerpt::within(budget: ByteBudget::of(bytes: $bytes), elements: $fields->toArray());
 
         return new LimitedFields(elements: $excerpt->toArray(), sizeBeforeCut: $size);
+    }
+
+    public function isCut(): bool
+    {
+        return !is_null($this->sizeBeforeCut);
     }
 
     public function toArray(): array

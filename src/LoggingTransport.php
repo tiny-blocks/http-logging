@@ -8,7 +8,7 @@ use Psr\Log\LoggerInterface;
 use TinyBlocks\Http\Client\Request;
 use TinyBlocks\Http\Client\Response;
 use TinyBlocks\Http\Client\Transport;
-use TinyBlocks\Http\Exceptions\HttpException;
+use TinyBlocks\Http\Exceptions\HttpFailure;
 use TinyBlocks\Http\Logging\Internal\Observation;
 use TinyBlocks\Http\Logging\Internal\OutgoingRequest;
 use TinyBlocks\Time\MonotonicClock;
@@ -21,7 +21,7 @@ use TinyBlocks\Time\MonotonicClock;
  * response ends at its headers.</p>
  *
  * <p>The entry has the host and the path of the URL, and never its user, password, or query, nor any header or body. A
- * failure is logged with the class and the message of the {@see HttpException}, and never with its previous exception,
+ * failure is logged with the class and the message of the {@see HttpFailure}, and never with its previous exception,
  * whose message can have the complete URL. Any other exception goes through with no entry. The attempts of a client
  * that retries are one entry.</p>
  */
@@ -57,7 +57,7 @@ final readonly class LoggingTransport implements Transport
 
         try {
             $response = $this->transport->send($request);
-        } catch (HttpException $exception) {
+        } catch (HttpFailure $exception) {
             $outgoing->then(next: static function (OutgoingRequest $outgoing) use ($exception): void {
                 $outgoing->fail(exception: $exception);
             });

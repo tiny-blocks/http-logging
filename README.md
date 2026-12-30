@@ -126,7 +126,7 @@ Raises `TinyBlocks\Http\Logging\Exceptions\LoggerNotConfigured` when it is missi
 #### withBodyLimit
 
 Sets the size, in bytes of JSON, up to which a body is logged whole. It is 2048 when omitted. A longer body is cut to
-fit, and `body_truncated_from_bytes` has its full size. A limit of zero logs only the size.
+fit, and `body_truncated_from_bytes` has the size of the body as it was received. A limit of zero logs only the size.
 
 ```php
 $limited = LogMiddleware::create()->withLogger(logger: $logger)->withBodyLimit(bytes: 40)->build();

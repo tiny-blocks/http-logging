@@ -12,9 +12,6 @@ use Psr\Http\Message\StreamInterface;
 
 final readonly class CapturedContent
 {
-    private const int MAX_DEPTH = 500;
-    private const int JSON_FLAGS = (JSON_BIGINT_AS_STRING | JSON_INVALID_UTF8_SUBSTITUTE);
-
     private function __construct(
         private ?int $size,
         private string $text,
@@ -70,7 +67,7 @@ final readonly class CapturedContent
         );
     }
 
-    public function fromForm(ServerRequestInterface $request): ?array
+    public function fromForm(ServerRequestInterface $request, BodyLimit $bodyLimit): ?LimitedFields
     {
         if ($this->omission?->isTooLarge()) {
             return null;
@@ -82,14 +79,12 @@ final readonly class CapturedContent
             @parse_str(str_replace("\0", '%00', $this->text), $fields);
         }
 
-        return empty($fields) ? null : $fields;
+        return empty($fields) ? null : $bodyLimit->appliedTo(fields: $fields);
     }
 
-    public function fromJson(): ?array
+    public function fromJson(BodyLimit $bodyLimit): ?LimitedFields
     {
-        $fields = json_decode($this->text, true, self::MAX_DEPTH, self::JSON_FLAGS);
-
-        return is_array($fields) ? $fields : null;
+        return $bodyLimit->appliedToJson(json: JsonText::from(text: $this->text));
     }
 
     public function omissionContext(string $name): array
