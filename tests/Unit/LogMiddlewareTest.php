@@ -976,7 +976,7 @@ final class LogMiddlewareTest extends TestCase
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
 
-        /** @Then the excerpt keeps its fields, so the email is masked by the logger and the text is cut */
+        /** @Then the excerpt keeps its fields, so the email is masked by the logger, and the text is cut */
         self::assertSame(
             [
                 'method'                    => 'GET',
@@ -1172,7 +1172,7 @@ final class LogMiddlewareTest extends TestCase
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
 
-        /** @Then the request entry precedes the handler and the response entry follows it at the expected level */
+        /** @Then the request entry precedes the handler, and the response entry follows it at the expected level */
         self::assertSame(
             [
                 [
