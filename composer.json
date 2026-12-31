@@ -32,7 +32,7 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
-        "tiny-blocks/http": "^9.0",
+        "tiny-blocks/http": "^10.0",
         "tiny-blocks/http-correlation-id": "^2.4",
         "tiny-blocks/time": "^2.12"
     },
