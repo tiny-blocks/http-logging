@@ -202,6 +202,12 @@ Raises `QueryLimitOutOfRange` when the limit is negative.
 Returns a copy that adds the fields of a [RequestFields](#requestfields), by the rules of
 [LogMiddlewareBuilder::withRequestFields](#logmiddlewarebuilderwithrequestfields).
 
+```php
+$tenants = $middleware->withRequestFields(requestFields: new TenantFields());
+$tenants->process(new ServerRequest('GET', '/orders', ['X-Tenant' => 'acme']), $handler);
+# info request {"method":"GET","uri":"/orders","tenant":"acme"}
+```
+
 ### LogMiddlewareBuilder
 
 Configures a [LogMiddleware](#logmiddleware). The methods change the builder itself, so start each middleware with its
@@ -286,6 +292,13 @@ They have a limit of their own, with the value of
 [LogMiddlewareBuilder::withQueryLimit](#logmiddlewarebuilderwithquerylimit). When they are cut, the entry has their full
 size in `request_fields_truncated_from_bytes`. When reading them fails, it has `request_fields_omitted` instead.
 
+```php
+$builder = LogMiddleware::create()->withLogger(logger: $logger)->withQueryLimit(queryLimitInBytes: 24);
+$tenants = $builder->withRequestFields(requestFields: new TenantFields())->build();
+$tenants->process(new ServerRequest('GET', '/orders', ['X-Tenant' => 'acme-of-brazil']), $handler);
+# info request {"method":"GET","uri":"/orders","request_fields_truncated_from_bytes":27,"tenant":"acme-of-…"}
+```
+
 #### LogMiddlewareBuilder::withClock
 
 Replaces the `MonotonicClock` of [tiny-blocks/time](https://github.com/tiny-blocks/time) that measures `duration_ms`.
@@ -319,6 +332,14 @@ $middleware = LogMiddleware::create()
 #### LogMiddlewareBuilder::build
 
 Creates the [LogMiddleware](#logmiddleware).
+
+```php
+$middleware = LogMiddleware::create()
+    ->withLogger(logger: $logger)
+    ->withBodyLimit(bytes: 4096)
+    ->withIgnoredPaths('/health/live', '/health/ready')
+    ->build();
+```
 
 Raises `LoggerNotConfigured` when there is no logger, `BodyLimitOutOfRange` when the body limit is negative, and
 `QueryLimitOutOfRange` when the query limit is negative.
@@ -357,6 +378,11 @@ $middleware = LogMiddleware::create()
 
 Receives the request and returns the fields by name. It is called once for each logged request, before the handler runs.
 An exception raised here loses only these fields.
+
+```php
+$request = new ServerRequest('GET', '/orders', ['X-Tenant' => 'acme']);
+new TenantFields()->fieldsOf(request: $request); # ['tenant' => 'acme']
+```
 
 A seekable body returns to its position after the call. **Do not read a body that is not seekable, because the handler
 would receive it empty.**
@@ -408,6 +434,14 @@ The attempts of a client that retries are one entry. To log each attempt, use [R
 #### LoggingTransport::from
 
 Creates the transport from a clock, a logger, and the transport that sends the requests.
+
+```php
+$network = NetworkTransport::with(client: $client, factory: new HttpFactory());
+$transport = LoggingTransport::from(clock: new SystemMonotonicClock(), logger: $logger, transport: $network);
+Http::with(baseUrl: 'https://api.example.com', transport: $transport)->send(request: Request::get(url: '/charges/42'));
+# info outgoing_request {"method":"GET","host":"api.example.com","path":"/charges/42",
+# "status_code":200,"duration_ms":7.96}
+```
 
 ### RetryLogger
 
@@ -467,6 +501,13 @@ The level is always `warning`. The path, the query, the headers, and the bodies 
 #### RetryLogger::from
 
 Creates the listener from the logger that receives the entries.
+
+```php
+$listener = RetryLogger::from(logger: $logger);
+$request = new HttpFactory()->createRequest('GET', 'https://api.example.com/charges/42');
+$listener->attemptFailed(Elapsed::fromNanoseconds(nanoseconds: 1), AttemptOutcome::TIMEOUT, $request, 2);
+# warning outgoing_attempt_failed {"host":"api.example.com","method":"GET","attempt":2,"outcome":"timeout"}
+```
 
 ## FAQ
 

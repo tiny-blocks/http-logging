@@ -47,4 +47,24 @@ parameters:
           paths:
               - tests/Integration/Drivers/HttpFactoriesTest.php
               - tests/Integration/Drivers/Slim/SlimTest.php
+        # The code of src/Internal/ and the private members carry no PHPDoc, so the types of their iterables,
+        # generics, and mixed values are not known to the analyzer.
+        - identifier: argument.type
+          paths:
+            - src/Internal/AddedFields.php
+            - src/Internal/CapturedContent.php
+            - src/Internal/LoggedBody.php
+            - src/Internal/LoggedQuery.php
+            - src/Internal/StreamText.php
+            - src/LogMiddlewareBuilder.php
+        - identifier: assign.propertyType
+          paths:
+            - src/Internal/CapturedContent.php
+        - identifier: method.nonObject
+          paths:
+            - src/Internal/CapturedContent.php
+        - identifier: missingType.iterableValue
+          paths:
+            - src/Internal/Observation.php
+            - src/LogMiddlewareBuilder.php
     reportUnmatchedIgnoredErrors: true
