@@ -24,12 +24,10 @@ final class LogMiddlewareBuilder
     private ?int $bodyLimit = null;
     private int $queryLimit = QueryLimit::DEFAULT_BYTES;
 
-    /** @var array<string> */
     private array $ignoredPaths = [];
 
     private ?RequestFields $requestFields = null;
 
-    /** @var array<string> */
     private array $failureOnlyPaths = [];
 
     public function __construct()

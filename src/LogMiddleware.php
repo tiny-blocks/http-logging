@@ -9,15 +9,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
-use TinyBlocks\Http\CorrelationId\CorrelatedLogger;
-use TinyBlocks\Http\CorrelationId\CorrelationId;
-use TinyBlocks\Http\CorrelationId\CorrelationIdMiddleware;
 use TinyBlocks\Http\Logging\Exceptions\BodyLimitOutOfRange;
 use TinyBlocks\Http\Logging\Exceptions\QueryLimitOutOfRange;
 use TinyBlocks\Http\Logging\Internal\BodyLimit;
 use TinyBlocks\Http\Logging\Internal\EntryContent;
-use TinyBlocks\Http\Logging\Internal\Exchange;
-use TinyBlocks\Http\Logging\Internal\Observation;
+use TinyBlocks\Http\Logging\Internal\ObservedExchange;
 use TinyBlocks\Http\Logging\Internal\QueryLimit;
 use TinyBlocks\Http\Logging\Internal\RecordedPaths;
 use TinyBlocks\Time\MonotonicClock;
@@ -98,23 +94,15 @@ final readonly class LogMiddleware implements MiddlewareInterface
             return $handler->handle($request);
         }
 
-        $correlationId = $request->getAttribute(CorrelationIdMiddleware::ATTRIBUTE_NAME);
-        $logger = $correlationId instanceof CorrelationId
-            ? CorrelatedLogger::from(logger: $this->logger, correlationId: $correlationId)
-            : $this->logger;
-
-        $exchange = Observation::of(observe: fn(): Exchange => $recording->start(
+        $exchange = ObservedExchange::start(
             clock: $this->clock,
-            logger: $logger,
+            logger: $this->logger,
             content: $this->content,
-            request: $request
-        ));
-
+            request: $request,
+            recording: $recording
+        );
         $response = $handler->handle($request);
-
-        $exchange->then(next: static function (Exchange $exchange) use ($response): void {
-            $exchange->complete(response: $response);
-        });
+        $exchange->complete(response: $response);
 
         return $response;
     }

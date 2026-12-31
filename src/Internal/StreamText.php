@@ -14,11 +14,6 @@ final readonly class StreamText
     {
     }
 
-    /**
-     * Reads the whole stream with getContents(), never with read(). The body that Slim creates from php://input keeps a
-     * copy of what is read, and read() adds to the copy again when the body was read before, so the application would
-     * receive its content twice.
-     */
     public static function whole(StreamInterface $stream): StreamText
     {
         $content = StreamPosition::of(stream: $stream)->keptDuring(reading: static function () use ($stream): string {

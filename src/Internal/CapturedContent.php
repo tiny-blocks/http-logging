@@ -12,41 +12,28 @@ use Psr\Http\Message\StreamInterface;
 
 final readonly class CapturedContent
 {
-    private function __construct(
-        private ?int $size,
-        private string $text,
-        private ?Omission $omission,
-        private MediaType $mediaType
-    ) {
-    }
+    private string $text;
+    private ?Omission $omission;
+    private MediaType $mediaType;
 
-    /**
-     * @param Closure(StreamInterface): StreamText $reading
-     */
-    private static function from(
-        ?int $size,
-        int $ceiling,
-        MessageInterface $message,
-        Closure $reading
-    ): CapturedContent {
+    private function __construct(private ?int $size, int $ceiling, MessageInterface $message, Closure $reading)
+    {
         $stream = $message->getBody();
         $mediaType = MediaType::of(message: $message);
         $omission = Omission::tryFromStream(size: $size, stream: $stream, ceiling: $ceiling, mediaType: $mediaType);
         $text = is_null($omission) ? $reading($stream)->toString() : '';
+        $isTooLong = strlen($text) > $ceiling;
 
-        if (strlen($text) > $ceiling) {
-            $text = '';
-            $omission = Omission::TOO_LARGE;
-        }
-
-        return new CapturedContent(size: $size, text: $text, omission: $omission, mediaType: $mediaType);
+        $this->text = $isTooLong ? '' : $text;
+        $this->omission = $isTooLong ? Omission::TOO_LARGE : $omission;
+        $this->mediaType = $mediaType;
     }
 
     public static function fromRequest(int $ceiling, ServerRequestInterface $request): CapturedContent
     {
         $length = filter_var($request->getHeaderLine('Content-Length'), FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE);
 
-        return self::from(
+        return new CapturedContent(
             size: ($request->getBody()->getSize() ?? $length),
             ceiling: $ceiling,
             message: $request,
@@ -56,7 +43,7 @@ final readonly class CapturedContent
 
     public static function fromResponse(int $ceiling, ResponseInterface $response): CapturedContent
     {
-        return self::from(
+        return new CapturedContent(
             size: $response->getBody()->getSize(),
             ceiling: $ceiling,
             message: $response,

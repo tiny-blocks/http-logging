@@ -9,8 +9,7 @@ use TinyBlocks\Http\Client\Request;
 use TinyBlocks\Http\Client\Response;
 use TinyBlocks\Http\Client\Transport;
 use TinyBlocks\Http\Exceptions\HttpFailure;
-use TinyBlocks\Http\Logging\Internal\Observation;
-use TinyBlocks\Http\Logging\Internal\OutgoingRequest;
+use TinyBlocks\Http\Logging\Internal\ObservedRequest;
 use TinyBlocks\Time\MonotonicClock;
 
 /**
@@ -49,25 +48,17 @@ final readonly class LoggingTransport implements Transport
 
     public function send(Request $request): Response
     {
-        $outgoing = Observation::of(observe: fn(): OutgoingRequest => OutgoingRequest::start(
-            clock: $this->clock,
-            logger: $this->logger,
-            request: $request
-        ));
+        $outgoing = ObservedRequest::start(clock: $this->clock, logger: $this->logger, request: $request);
 
         try {
             $response = $this->transport->send($request);
         } catch (HttpFailure $exception) {
-            $outgoing->then(next: static function (OutgoingRequest $outgoing) use ($exception): void {
-                $outgoing->fail(exception: $exception);
-            });
+            $outgoing->fail(exception: $exception);
 
             throw $exception;
         }
 
-        $outgoing->then(next: static function (OutgoingRequest $outgoing) use ($response): void {
-            $outgoing->complete(response: $response);
-        });
+        $outgoing->complete(response: $response);
 
         return $response;
     }

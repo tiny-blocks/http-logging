@@ -18,11 +18,6 @@ final readonly class StreamPosition
         return new StreamPosition(offset: $stream->isSeekable() ? $stream->tell() : null, stream: $stream);
     }
 
-    /**
-     * @template TReading
-     * @param Closure(): TReading $reading
-     * @return TReading
-     */
     public function keptDuring(Closure $reading): mixed
     {
         try {
